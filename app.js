@@ -295,7 +295,7 @@
     const people = isSchool ? (p.learningCommunity ? "Education agency" : "School district") : `${count(p.population)} residents`;
     const detail = isSchool ? `
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
-        <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}Total budget and debt come straight from the state auditor's data. Most school figures of those two kinds have not been compared with the filings.</p>
+        <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}${p.learningCommunity ? "We compared its 2025–26 total budget with the filing, and it matches. The form has no place to report debt." : "We also compared the 2025–26 total budget and debt with the filing. Any corrections are listed below."} Earlier years come straight from the state auditor's data, and most have not been checked.</p>
         <p>We haven't pulled income or spending details from school filings yet. <a href="${esc(p.pdf)}">Open the filing</a> to see the budget by fund. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
       <section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
         <p>New money each year. A government also starts the year with savings, and some spending comes from those.</p>

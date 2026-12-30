@@ -38,7 +38,7 @@ python3 -m http.server
 - **Transfers are left out of spending and income,** except in "Total budget" and the lists of departments and funds. Utilities with their own budget are one total on the form, which can include transfers we can't separate. "Total budget" matches the state's figure, apart from our listed corrections.
 - **Similar places** are the 10 closest in population, by ratio. The comparison uses the median of those that list the item, and an item is hidden if fewer than five do.
 - **Tax rate** is property tax requested divided by taxable value. It is not an official levy.
-- **School tax and taxable value** for 2025-26 closely agree with Department of Revenue records in all 244 districts (within 5% for value and 10% for tax). Most school budgets and debt have not been compared with the filings.
+- **School tax and taxable value** for 2025-26 closely agree with Department of Revenue records in all 244 districts (within 5% for value and 10% for tax). Total budgets and debt were compared with all 245 filings, mostly by software, and three figures were corrected. Earlier years have not been checked.
 - **Omaha-area school taxes** are left out for 2009-10 through 2016-17 in 11 districts, because the state's figures are missing a shared levy.
 - **School taxable values** start in 2009-10 in the state's data, so tax rates do too.
 - **Five villages** (Burton, Gandy, Lorton, South Bend, Stockham) have no 2025-26 totals in the state's data. Their income and spending come from the filings.

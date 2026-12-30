@@ -89,6 +89,7 @@ RULES = {
     "parts_do_not_sum": "has parts that do not add up",
 }
 FIELDS = {
+    "outstanding_debt_interest": "Interest on bond debt", "outstanding_debt_total": "Bond debt",
     "total_property_tax": "Property tax", "valuation": "Taxable value",
     "total_property_tax/valuation": "Property tax against taxable value",
     "total_resources_available": "Money available",
@@ -124,8 +125,6 @@ NOTES = {
     "clay-county": ["The form shows a negative transfer in of $9,551,869.67 for 2024-25."],
     "seward-county": ["The county's own 2024-25 figures are $10,000 off, so that column does not add up."],
     LEARNING_COMMUNITY: ["This is not a school district. The Learning Community runs programs across the 11 school districts in Douglas and Sarpy counties, and requests its own, smaller property tax in addition to theirs."],
-    "mccool-junction-public-schools": ["The state's data shows this district spending more than it has available. That is a mistake in the state's data: its $4,964,381 leaves out property tax. The filing shows $8,229,381 available (page 2)."],
-    "umonhon-nation-public-school": ["The district amended its budget on May 11, 2026. The amended filing shows a total budget of $31,771,643; the state's data, used here, has $32,621,643."],
     "platte-county": ["An overview page in the filing puts the assessor's and election office's figures on the wrong lines. The figures here come from the departments' own pages."],
 }
 
@@ -277,7 +276,8 @@ def short_year(y: str) -> str:
 
 
 def build_school(key, history, fixes, flags) -> dict:
-    """A school district: totals and history only, from the state's data."""
+    """A school district: totals and history only. The 2025-26 warnings below rely on
+    validation/school_filings_2025_check.csv in the data repo; recheck them each year."""
     _, county, listed_as = key
     name = DISPLAY.get(listed_as, listed_as)
     slug, now, rows = slugify(name), history[FY], history_rows(history)
@@ -301,7 +301,7 @@ def build_school(key, history, fixes, flags) -> dict:
         for what, i in (("Total budget", 5), ("Bond debt", 3)):
             a, b = rows[-2][i], rows[-1][i]
             if a and b and abs(b - a) >= 1e6 and not 0.5 < b / a < 2:
-                notes.append(f"{what} went from ${a:,} in {short_year(rows[-2][0])} to ${b:,} in {short_year(FY)} in the state's data. We have not checked why. Open both filings before using it.")
+                notes.append(f"{what} went from ${a:,} in {short_year(rows[-2][0])} to ${b:,} in {short_year(FY)}. The {short_year(FY)} figure matches the filing. We have not checked the earlier one or why it changed.")
     return {"slug": slug, "name": name, "kind": "school", "county": county,
             "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
             "withheld": withheld, "learningCommunity": slug == LEARNING_COMMUNITY,
