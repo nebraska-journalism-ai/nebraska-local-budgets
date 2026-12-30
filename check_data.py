@@ -181,6 +181,59 @@ for p in places.values():
             bad.append(f"{p['name']} 2025-26 income: {col} differs from the source")
 if used != sum(1 for v in want.values() if v):
     bad.append("Some school income in the source is not on any page")
+
+# 6. Enrollment, and per-student figures worked out again from the source files
+pupils, state = {}, 0
+for r in rows("enrollment/enrollment.csv"):
+    pupils.setdefault((r["county_name"], plain(r["subdivision_name"])), {})[r["school_year"]] = r
+    state += int(r["students"]) if r["school_year"] == "2025-2026" else 0
+listed, shown = {}, 0
+for k, r in school.items():
+    p = next(q for q in places.values() if q["kind"] == "school" and q["pdf"] == r["report_link"])
+    e = pupils[(r["county_name"], k)]
+    listed[p["slug"]] = e, k, p
+    shown += p["students"]["total"]
+    same(f"{p['name']} preschool", p["students"]["preschool"], e["2025-2026"]["prekindergarten"])
+    same(f"{p['name']} students in 2024-25", p["students"]["incomeYear"], e["2024-2025"]["students"])
+    for h in p["history"]:
+        checked += 1
+        real = int(e[h[0]]["students"]) if h[0] in e and h[0] >= "2006" else None
+        if h[6] != real:
+            bad.append(f"{p['name']} {h[0]} students: app {h[6]}, source {real}")
+if shown != state or len(listed) != 244:
+    bad.append(f"Students on {len(listed)} pages add to {shown:,}, not {state:,}")
+
+
+def per_student(slug, label):
+    e, k, p = listed[slug]
+    if label.startswith(("Property", "Bond")):
+        return p["history"][-1][1 if label[0] == "P" else 3] / int(e["2025-2026"]["students"])
+    if label.startswith("General"):
+        top = p["general"][1]
+    elif label.startswith("State aid"):
+        top = want.get((k, "2024-2025", "State", RENAMED["State aid"]), 0)
+    else:
+        top = sum(v for x, v in want.items() if x[:3] == (k, "2024-2025", "Federal"))
+    return top / int(e["2024-2025"]["students"])
+
+
+for slug, (e, k, p) in listed.items():
+    size = int(e["2025-2026"]["students"])
+    gap = {s: max(size, n) / min(size, n) for s, (x, _, _) in listed.items() if s != slug
+           for n in [int(x["2025-2026"]["students"])]}
+    if sorted(gap[q["slug"]] for q in p["peers"]) != sorted(gap.values())[:10]:
+        bad.append(f"{p['name']}: similar districts are not the closest in enrollment")
+    if len(p["compare"]) < 4:
+        bad.append(f"{p['name']}: only {len(p['compare'])} comparisons")
+    for c in p["compare"]:
+        same(f"{p['name']} {c['label']} per student", c["here"], per_student(slug, c["label"]))
+        theirs = sorted(v for v in (per_student(q["slug"], c["label"]) for q in p["peers"]
+                        if listed[q["slug"]][2]["general"][1] or not c["label"].startswith("General"))
+                        if v or c["label"].startswith(("State", "Federal")))
+        half = len(theirs) // 2
+        same(f"{p['name']} {c['label']} middle", c["median"], (theirs[half] + theirs[-half - 1]) / 2)
+        if len(theirs) != c["n"]:
+            bad.append(f"{p['name']} {c['label']}: compared with {c['n']}, expected {len(theirs)}")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

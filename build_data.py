@@ -118,6 +118,7 @@ WAIVERS = {"anoka"}
 NOTES = {
     "blair": ["Past years' debt: the state recorded the same amount, $41,334,933.86, for 2022-23 and 2024-25, with $56.9 million in between. Both match the city's own cover pages, so the city may have carried an old figure forward. Ask before using it."],
     "springfield": ["The form lists $28,063,000 in sales tax for 2024-25, against $1.1 million the year before. That is what the page says. Ask the city before using it."],
+    "loup-city-public-schools": ["The state's count of preschoolers went from 53 to 138 in 2025-26, a third of all students. We have not confirmed why. It lowers the 2025-26 per-student figures."],
     "auburn": ["The city raised Water spending by $220,000 but left the old reserve on its utility page, so that page does not add up."],
     "smithfield": ["Balances do not carry from one year to the next on the village's own form."],
     "south-bend": ["The village board had not approved this budget when it was filed, according to the auditor's letter in the same PDF."],
@@ -219,6 +220,9 @@ def main() -> None:
     for r in read(src / "school_income/actual_income.csv"):
         school_income[r["subdivision_name"]].append(r)
     income_budget = {r["subdivision_name"]: r for r in read(src / "school_income/budget_2025_26.csv")}
+    enrolled = defaultdict(dict)
+    for r in read(src / "enrollment/enrollment.csv"):
+        enrolled[(r["county_name"], r["subdivision_name"])][r["school_year"]] = r
     schools = {}
     for key in history:
         if key[0] == SCHOOL and FY in history[key]:
@@ -230,6 +234,7 @@ def main() -> None:
                 school.update(school_money_in(school_income[key[2]], b))
                 if b["entered_by_claude"] == "yes":
                     school["entered"] += sum(b[k] != "" for k in ("state_aid", "motor_vehicle_taxes"))
+                add_students(school, enrolled[key[1:]])
             if school["slug"] in places or school["slug"] in schools:
                 raise SystemExit(f"Two places share the address {school['slug']}")
             schools[school["slug"]] = school
@@ -242,6 +247,7 @@ def main() -> None:
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
     compare(places)
+    compare_schools(schools)
     places.update(schools)
 
     for folder in ("places", "counties"):
@@ -367,6 +373,17 @@ def school_spending(name, rows, now, problems) -> dict:
     return {"years": [{"y": y, "col": basis[y]} for y in order], "funds": funds, "spending": total,
             "general": general, "special": line("General", "spending_special_education"),
             "purposes": purposes, "reserve": left, "pages": dict(pages)}
+
+
+def add_students(school, enrolled) -> None:
+    """Enrollment by year, as a seventh history column. Before 2006-07 many districts had only
+    high schools, or none of the elementary districts later merged into them, so it starts there."""
+    now, last = enrolled[FY], enrolled.get(INCOME_YEARS[1])
+    school["students"] = {"total": int(now["students"]), "preschool": int(now["prekindergarten"]),
+                          "incomeYear": int(last["students"]) if last else None}
+    for row in school["history"]:
+        r = enrolled.get(row[0])
+        row.append(int(r["students"]) if r and row[0] >= "2006-2007" else None)
 
 
 INCOME_YEARS = ("2023-2024", "2024-2025")
@@ -593,6 +610,39 @@ def compare(places: dict) -> None:
             p["compare"] = table
             p["peers"] = [{"slug": q["slug"], "name": q["name"], "population": q["population"]}
                           for q in sorted(near, key=lambda q: -q["population"])]
+
+
+def compare_schools(schools: dict) -> None:
+    """Median per-student figures for the districts closest in enrollment. Each amount is
+    divided by the enrollment of its own year."""
+    same = [p for p in schools.values() if "students" in p]
+    for p in same:
+        now, last = p["students"]["total"], p["students"]["incomeYear"]
+        h, rates = p["history"][-1], {}
+        if h[1]:
+            rates["Property tax requested", FY] = h[1] / now
+        if last:
+            income = {(g["source"], x["label"]): x["v"][1] for g in p["moneyIn"]["groups"] for x in g["lines"]}
+            federal = [g["total"][1] for g in p["moneyIn"]["groups"] if g["source"] == "Federal"]
+            if p["general"][1]:
+                rates["General Fund spending, actual or estimated, with transfers", INCOME_YEARS[1]] = p["general"][1] / last
+            rates["State aid received (the main school formula)", INCOME_YEARS[1]] = (income.get(("State", INCOME_LABELS["State aid"])) or 0) / last
+            rates["Federal money received", INCOME_YEARS[1]] = ((federal or [0])[0] or 0) / last
+        if h[3]:
+            rates["Bond debt, with interest", FY] = h[3] / now
+        p["_rates"] = rates
+    for p in same:
+        size = p["students"]["total"]
+        near = sorted((q for q in same if q is not p), key=lambda q: (
+            max(q["students"]["total"], size) / min(q["students"]["total"], size), q["slug"]))[:PEERS]
+        p["compare"] = []
+        for k, here in p["_rates"].items():
+            theirs = [q["_rates"][k] for q in near if k in q["_rates"]]
+            if len(theirs) >= 5:
+                p["compare"].append({"label": k[0], "year": k[1], "here": round(here, 2),
+                                     "median": round(statistics.median(theirs), 2), "n": len(theirs)})
+        p["peers"] = [{"slug": q["slug"], "name": q["name"], "students": q["students"]["total"]}
+                      for q in sorted(near, key=lambda q: -q["students"]["total"])]
 
 
 if __name__ == "__main__":
