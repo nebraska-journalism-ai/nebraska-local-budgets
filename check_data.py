@@ -26,7 +26,8 @@ for f in (DATA / "places").glob("*.json"):
     places[(p["kind"], p["county"], plain(p.get("listedAs") or p["name"]))] = p
 kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": "city",
          "School Districts": "school", "Natural Resources Districts": "district",
-         "Community Colleges": "district", "ESUs": "district"}
+         "Community Colleges": "district", "ESUs": "district",
+         "Sanitary Improvement Districts": "sid"}
 # School taxes the state's data gets wrong, which the app must leave out
 withheld = {(r["county_name"], r["subdivision_name"], r["fiscal_year"])
             for r in rows("validation/flags.csv") if r["rule"] == "common_levy_missing"}
@@ -49,7 +50,7 @@ def same(where, ours, source):
 for r in rows("nebraska_budgets_checked.csv"):
     p = places.get((kinds.get(r["subdivision_type"]), r["county_name"], plain(r["subdivision_name"])))
     if p is None:
-        if r["subdivision_type"] in kinds and kinds[r["subdivision_type"]] in ("school", "district") and r["fiscal_year"] == "2025-2026":
+        if r["subdivision_type"] in kinds and kinds[r["subdivision_type"]] in ("school", "district", "sid") and r["fiscal_year"] == "2025-2026":
             bad.append(f"{r['subdivision_name']}: no page")
         continue
     if p["kind"] == "school":
@@ -57,6 +58,11 @@ for r in rows("nebraska_budgets_checked.csv"):
     h = [x for x in p["history"] if x[0] == r["fiscal_year"]]
     if len(h) != 1:
         bad.append(f"{p['name']} {r['fiscal_year']}: {len(h)} rows")
+        continue
+    if p["kind"] == "sid" and r["filing_status"] == "no_data":
+        checked += 1
+        if h[0][1:] != [None] * 5:
+            bad.append(f"{p['name']} {r['fiscal_year']}: shows figures for a year with none")
         continue
     for i, f in enumerate(("total_property_tax", "valuation", "outstanding_debt_total",
                            "total_resources_available", "total_disbursements"), 1):
@@ -93,7 +99,7 @@ for name in ("city_detail", "county_detail"):
 
 # 3. Rows shown must add to the total shown
 for p in places.values():
-    if p.get("waiver") or p["kind"] in ("school", "district"):
+    if p.get("waiver") or p["kind"] in ("school", "district", "sid"):
         continue
     for n in range(3):
         for part, total in (("income", "incomeTotal"), ("kinds", "spending"), ("purposes", "spending")):
@@ -282,6 +288,25 @@ for f in (DATA / "counties").glob("*.json"):
     for x in json.loads(f.read_text(encoding="utf-8")):
         if x.get("slug") and plain(f.stem.replace("-county", "")) not in {plain(c["name"][:-7]) for p in districts if p["slug"] == x["slug"] for c in p["counties"]}:
             bad.append(f"{x['name']}: listed in {f.stem} but does not tax it")
+
+# 8. Sanitary and improvement districts, against what the filings say
+sids = {p["name"]: p for p in places.values() if p["kind"] == "sid"}
+filings = list(rows("validation/sid_filings_2025_check.csv"))
+names = {r["subdivision_name"]: r["county_description"] for r in rows("sid_names/sarpy_sid_names.csv")}
+if len(sids) != 370 or {r["subdivision_name"] for r in filings} != set(sids):
+    bad.append(f"{len(sids)} SID pages and {len(filings)} SID filings")
+for r in filings:
+    p = sids[r["subdivision_name"]]
+    if bool(p.get("waiver")) != (r["budget_filing"] == "") or bool(p.get("debt")) == bool(p.get("waiver")):
+        bad.append(f"{p['name']}: waiver shown wrong")
+    if not p.get("waiver"):
+        for i, f in enumerate(("property_tax", "valuation", "debt", "resources", "budget"), 1):
+            same(f"{p['name']} filing {f}", p["history"][-1][i], r[f + "_filing"])
+        same(f"{p['name']} debt parts", p["debt"]["principal"] + p["debt"]["interest"], r["debt_filing"])
+        same(f"{p['name']} debt total", p["debt"]["total"], r["debt_filing"])
+    checked += 1
+    if bool(p["nickname"]) != (p["name"] in names) or not names.get(p["name"], "").startswith(p["nickname"]):
+        bad.append(f"{p['name']}: wrong subdivision name")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

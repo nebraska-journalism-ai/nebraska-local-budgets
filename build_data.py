@@ -4,7 +4,7 @@
     python3 build_data.py ../CityBudgets
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
-village, county, school district and multi-county district) and data/counties/<slug>.json
+village, county, school district, multi-county district and sanitary and improvement district) and data/counties/<slug>.json
 (every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
@@ -22,6 +22,7 @@ FY = "2025-2026"
 CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
 # Districts that cross county lines. Together, each type covers the whole state.
 DISTRICTS = {"Natural Resources Districts": "nrd", "Community Colleges": "college", "ESUs": "esu"}
+SID = "Sanitary Improvement Districts"
 TYPE_ALIASES = {"Municipalities": CITY}
 PEERS = 10
 
@@ -135,6 +136,17 @@ NOTES = {
     "papio-missouri-river-natural-resources-district": ["The filing lists $113,552 in interest on $66.5 million of bonds. That is too little to be all the interest still to come, so the full cost of this debt is probably higher. Ask the district."],
     "upper-republican-natural-resources-district": ["The filing lists $23,341 in interest on $26.5 million of bonds. That is too little to be all the interest still to come, so the full cost of this debt is probably higher. Ask the district."],
     "central-community-college": ["Nuckolls County set this college's 2025 tax rate at 20 cents per $100 by mistake, instead of 2 cents. The county found and fixed the error, according to a state audit. The Department of Revenue's list still shows the wrong rate, which makes its total about $2.6 million too high. The figures here are the college's request, so the mistake doesn't affect them."],
+    "douglas-county-sid-177": ["The district reports no debt, but its budget includes $120,000 in bond payments. The $0 debt figure may leave something out. Ask the district before using it."],
+    "knox-county-sid-1": ["The district reports no debt, but its budget includes $45,000 in bond payments. The $0 debt figure may leave something out. Ask the district before using it."],
+    "douglas-county-sid-258": ["The district requests $4,513.02 in property tax for bonds, but lists no debt or bond payments. Ask the district why."],
+    "sarpy-county-sid-353": ["The district reports no debt at the start of the year, but budgets $438,751 for debt payments other than bonds. Ask the district what it is repaying."],
+    "stanton-county-sid-1": ["The district reports no debt at the start of the year, but budgets $211,098 for debt payments other than bonds. Ask the district what it is repaying."],
+    "douglas-county-sid-135": ["The district reports no debt at the start of the year, but budgets $184,750 for debt payments other than bonds. Ask the district what it is repaying."],
+    "hall-county-sid-2": ["The district reports no debt at the start of the year, but budgets $151,493 for debt payments other than bonds. Ask the district what it is repaying."],
+    "sarpy-county-sid-232": ["Sarpy County's SID lookup says Papillion annexed this district. It still filed a 2025-26 budget. Ask the city or county where that stands."],
+    "sarpy-county-sid-191": ["Sarpy County's SID lookup cites a Papillion ordinance, #2082, beside this district's name. The lookup says the same ordinance annexed SID 232. Ask the city or county whether this district is being annexed too."],
+    "cass-county-sid-9": ["Part of this district is in Saunders County. The figures here cover all of it."],
+    "saunders-county-sid-3": ["Part of this district is in Cass County. The figures here cover all of it."],
     "educational-service-unit-coordinating-council": ["This council coordinates the work of the state's 17 educational service units. It doesn't collect property tax."],
     "auburn": ["The city raised Water spending by $220,000 but left the old reserve on its utility page, so that page does not add up."],
     "smithfield": ["Balances do not carry from one year to the next on the village's own form."],
@@ -267,11 +279,24 @@ def main() -> None:
             districts[d["slug"]] = d
     if len(districts) != 47:
         raise SystemExit(f"Expected 47 multi-county districts, built {len(districts)}")
+    nicknames = {(r["county_name"], r["subdivision_name"]): r["county_description"]
+                 for r in read(src / "sid_names/sarpy_sid_names.csv")}
+    gaps = {(r["subdivision_name"], r["fiscal_year"]): (r["outcome"], r["note"])
+            for r in read(src / "validation/reviewed.csv") if r["field"] == "outstanding_debt_total"}
+    sids = {}
+    for key in history:
+        if key[0] == SID and FY in history[key]:
+            d = build_sid(key, history[key], fixes[key], flags[key], nicknames.get(key[1:], ""), gaps)
+            if any(d["slug"] in group for group in (places, schools, districts, sids)):
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            sids[d["slug"]] = d
+    if len(sids) != 370 or sum(bool(d["nickname"]) for d in sids.values()) != len(nicknames):
+        raise SystemExit(f"Expected 370 sanitary and improvement districts, built {len(sids)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if slug not in places and slug not in schools and slug not in districts:
+        if slug not in places and slug not in schools and slug not in districts and slug not in sids:
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
@@ -279,6 +304,7 @@ def main() -> None:
     compare_schools(schools)
     places.update(schools)
     places.update(districts)
+    places.update(sids)
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -300,7 +326,8 @@ def main() -> None:
     write(out / "index.json", [
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
          "population": p.get("population", 0),
-         **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {})}
+         **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
+         **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
     for old in out.glob("*/*.json"):
@@ -476,6 +503,43 @@ def school_money_in(rows, budget) -> dict:
                          "vehicles": whole(num(budget["motor_vehicle_taxes"])),
                          "official": whole(num(budget["official_state_aid_to_be_paid"])),
                          "calculated": whole(num(budget["official_state_aid_calculated"])), "page": budget["pdf_page"]}}
+
+
+def build_sid(key, history, fixes, flags, nickname, gaps) -> dict:
+    """A sanitary and improvement district: totals and history. The 2025-26 notes rely on
+    validation/sid_filings_2025_check.csv in the data repo; recheck them each year."""
+    _, county, name = key
+    slug, now, rows = slugify(name), history[FY], history_rows(history)
+    waiver = now["filing_status"] == "no_data"
+    for r in rows:  # the state records zeros for a year with no figures; that is not a $0 budget
+        if r[0] in history and history[r[0]]["filing_status"] == "no_data":
+            r[1:] = [None] * 5
+    notes = list(NOTES.get(slug, []))
+    if waiver:
+        notes.append("This district filed a one-page waiver for 2025-26 instead of a budget. It collects no property tax this year, so there are no 2025-26 figures to show.")
+    said = {"state_value_confirmed": "The filing gives no debt figure or says $0 too. Ask the district what happened.",
+            "no_filing_online": "The filing isn't online, so we couldn't check it.",
+            None: "We haven't checked those years against the filings."}
+    owed = [i for i, r in enumerate(rows) if r[3]]
+    for a, b in zip(owed, owed[1:]):
+        zero = [r[0] for r in rows[a + 1:b] if r[3] == 0]
+        if zero:
+            when = short_year(zero[0]) + (f" through {short_year(zero[-1])}" if len(zero) > 1 else "")
+            outcome, wrote = gaps.get((name, zero[0]), (None, "")) if len(zero) == 1 else (None, "")
+            text = said[outcome] if len(zero) > 1 or outcome else "We haven't checked that year against the filing."
+            if "Handwritten" in wrote:
+                text = wrote + "."
+            notes.append(f"Debt is $0 in {when}, between years with debt. {text}")
+    own = fixes_and_flags(fixes, flags)
+    for item in own["corrections"] + own["flags"]:  # this form counts warrants as well as bonds
+        item["field"] = item["field"].replace("Bond debt", "Debt").replace("bond debt", "debt")
+    return {"slug": slug, "name": name, "kind": "sid", "county": county, "countySlug": slugify(county),
+            "nickname": re.sub(r"\s*\(.*$", "", nickname), "number": name.split("SID ")[1],
+            "pdf": now["report_link"], "history": rows, "notes": notes, **own,
+            **({"waiver": True} if waiver else {
+                "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
+                         "interest": whole(num(now["outstanding_debt_interest"])),
+                         "total": whole(num(now["outstanding_debt_total"]))}})}
 
 
 def waiver_place(slug, name, county, pop, history, link) -> dict:

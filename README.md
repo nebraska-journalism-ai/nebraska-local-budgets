@@ -20,6 +20,8 @@ For each of 245 school districts (244 districts and the Learning Community of Do
 
 For each of 47 districts that cross county lines (23 natural resources districts, 6 community colleges, 17 educational service units and their coordinating council): property tax, tax rate, total budget, debt, history since 2000-01 and the counties it taxes. County lists include the ones that tax property there. Their 2025-26 budgets and debt match the filings. There are no income or spending details yet.
 
+For each of 370 sanitary and improvement districts (SIDs): property tax, tax rate, total budget, bonds and warrants owed, and history since 2000-01. All 2025-26 figures were compared with the filings, and seven districts were corrected. Seven others filed waivers and have no 2025-26 figures. Sarpy County pages can be found by subdivision name. There are no income or spending details yet.
+
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 
 ## How it works
@@ -32,7 +34,7 @@ python3 check_data.py ../nebraska-budget-data
 python3 -m http.server
 ```
 
-`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 154,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
+`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 185,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
 
 ## Notes on the data
 
