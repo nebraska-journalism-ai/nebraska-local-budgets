@@ -4,8 +4,8 @@
     python3 build_data.py ../CityBudgets
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
-village, county, school district, multi-county district, sanitary and improvement district and
-Omaha or Lincoln agency) and data/counties/<slug>.json
+village, county, school district, multi-county district, sanitary and improvement district, fire
+district, township, airport authority, agricultural society and Omaha or Lincoln agency) and data/counties/<slug>.json
 (every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
@@ -25,6 +25,9 @@ CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
 DISTRICTS = {"Natural Resources Districts": "nrd", "Community Colleges": "college", "ESUs": "esu"}
 SID = "Sanitary Improvement Districts"
 FIRE = "Fire Districts"
+# Small local governments that share a page layout, with the word each page uses and how many filed
+LOCAL = {"Townships": ("township", "township", 330), "Airport Authorities": ("airport", "authority", 48),
+         "Agricultural Societies": ("fair", "society", 82)}
 TYPE_ALIASES = {"Municipalities": CITY}
 # The five largest "Miscellaneous Districts," as the state lists them, with words people may search for
 MISC = "Miscellaneous Districts"
@@ -133,6 +136,8 @@ DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward"
            "St Paul Rural Fire District": "St. Paul Rural Fire District",
            "Eastern Sarpy County Suburban Fire Protection Dist": "Eastern Sarpy County Suburban Fire Protection District",
            "McCool Junction Area Rural Fire Protection Distric": "McCool Junction Area Rural Fire Protection District",
+           "ONeill Airport Authority": "O'Neill Airport Authority",
+           "Norfolk Regional Airport - Karl Stefan Memorial Fi": "Norfolk Regional Airport - Karl Stefan Memorial Field",
            "ONeill Public Schools": "O'Neill Public Schools",
            "St Edward Public Schools": "St. Edward Public Schools",
            "St Paul Public School": "St. Paul Public School",
@@ -152,6 +157,17 @@ PARTIAL_INTEREST = {"papio-missouri-river-natural-resources-district",
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
 NOTES = {
+    "arlington-township-7-washington-county": ["The township requests $90,000 in property tax, but the Department of Revenue lists $104,190.41 as levied. State law gives Arlington, Kennard and Washington half of what the township's tax collects inside those villages. By our calculation, that is about $14,188, which accounts for the difference. The rate owners pay is about $0.017 per $100, not the $0.015 shown here."],
+    "hooper-township-dodge-county": ["The township requests $118,914 in property tax, but the Department of Revenue lists $137,088.54 as levied. State law gives the city of Hooper half of what the township's tax collects inside the city. By our calculation, that is about $19,900, which is close to the difference but not an exact match. The rate owners pay is about $0.054 per $100, not the $0.047 shown here."],
+    "niobrara-township-knox-county": ["The debt box on the form shows a spreadsheet error, “#NAME?”, instead of a number. The state recorded $0. Ask the township before using it."],
+    "aurora-airport-authority": ["The Department of Revenue lists a higher taxable value for this airport, $588,640,777, and a higher property tax, $107,015.01. Both are about 5% higher than on the form, so the tax rate comes out the same."],
+    "hebron-airport-authority": ["The authority requests $40,646 in property tax for bonds, but reports no bond debt. Minutes from its September 2025 hearing (page 13 of the filing) say the tax is for bonds to be issued for a hangar project."],
+    "pender-airport-authority": ["The authority requests no property tax this year, and the form leaves taxable value blank. Someone relabeled three lines of the form by hand to show insurance, engineering and fuel costs, so the auditor's printed line names don't fit those amounts."],
+    "genoa-airport-authority": ["The authority requests no property tax this year."],
+    "antelope-county-agricultural-society": ["A letter in the filing (page 13) says the society paid for a building project with bank loans and donations. The 2024-25 budget year's spending was $1.7 million, mostly for that project."],
+    "imperial-airport-authority": ["Past years' debt: the 2015-16 form lists $28,223, between years of $318,353 and $332,425. It may show one year of payments and not the total owed. Ask the authority before using it."],
+    "valley-county-airport-authority": ["Past years' debt: the 2022-23 form lists $217,575 in interest on $218,575 of bonds. That looks like a mistake on the form, and it nearly doubles that year's debt. The state has the same total for 2021-22, which we haven't checked. Ask the authority before using either year."],
+    "gordon-municipal-airport-authority": ["Past years' debt: the 2021-22 form lists only interest, $11,785, and leaves the amount borrowed blank. So that year's debt is too low."],
     "brown-county-rural-fire-protection-district": ["The district's budget requests $376,745 in property tax, but the Department of Revenue lists only $291,424 as levied. Ask the district or county why."],
     "diller-rural-fire-district": ["The district's budget requests $114,996 in property tax, but the Department of Revenue lists only $100,927 as levied. Ask the district or county why."],
     "crawford-rural-fire-protection-district-4": ["The form's taxable value leaves out about $88 million in Sioux County, so the tax rate shown here is too high. Counting both counties, it would be about $0.047 per $100."],
@@ -351,11 +367,28 @@ def main() -> None:
             fires[d["slug"]] = d
     if len(fires) != 410 or len(filings) != 410:
         raise SystemExit(f"Expected 410 fire districts, built {len(fires)}")
+    filings = {(r["subdivision_type"], r["subdivision_name"]): r
+               for r in read(src / "validation/township_airport_fair_filings_2025_check.csv")}
+    revenue = {(r["subdivision_type"], r["auditor_name"]): r for r in read(src / "validation/revenue_comparison.csv")
+               if r["tax_year"] == "2025"}
+    values = {(r["subdivision_type"], r["county_name"], r["subdivision_name"]): num(r["valuation"]) or 0
+              for rows in in_county.values() for r in rows if TYPE_ALIASES.get(r["subdivision_type"], r["subdivision_type"]) in (CITY, COUNTY)}
+    locals_, counts = {}, defaultdict(int)
+    for key in history:
+        if key[0] in LOCAL and FY in history[key]:
+            d = build_local(key, history[key], fixes[key], flags[key], filings.pop((key[0], key[2])),
+                            revenue[key[0], key[2]], values, gaps)
+            if any(d["slug"] in group for group in (places, schools, districts, sids, agencies, fires, locals_)):
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            locals_[d["slug"]] = d
+            counts[key[0]] += 1
+    if filings or any(counts[t] != n for t, (_, _, n) in LOCAL.items()):
+        raise SystemExit(f"Wrong number of townships, airports or agricultural societies: {dict(counts)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if not any(slug in group for group in (places, schools, districts, sids, agencies, fires)):
+        if not any(slug in group for group in (places, schools, districts, sids, agencies, fires, locals_)):
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
@@ -366,7 +399,8 @@ def main() -> None:
     places.update(sids)
     places.update(agencies)
     places.update(fires)
-    fire_named = {(d["county"], d["listedAs"]): d for d in fires.values()}
+    places.update(locals_)
+    fire_named = {(d["county"], d["listedAs"]): d for d in list(fires.values()) + list(locals_.values())}
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -379,7 +413,7 @@ def main() -> None:
              **({"name": AGENCIES[r["subdivision_name"]]["name"], "page": slugify(AGENCIES[r["subdivision_name"]]["name"])}
                 if r["subdivision_type"] == MISC and r["subdivision_name"] in AGENCIES else {}),
              **({"name": fire_named[county, r["subdivision_name"]]["name"], "page": fire_named[county, r["subdivision_name"]]["slug"]}
-                if r["subdivision_type"] == FIRE else {}),
+                if r["subdivision_type"] == FIRE or r["subdivision_type"] in LOCAL else {}),
              "tax": whole(num(r["total_property_tax"])),
              "spending": whole(num(r["total_disbursements"])),
              "debt": whole(num(r["outstanding_debt_total"])),
@@ -399,7 +433,7 @@ def main() -> None:
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
          "population": p.get("population", 0),
          **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
-         **({"also": p["also"]} if p["kind"] == "agency" or p["kind"] == "fire" and p["also"] else {}),
+         **({"also": p["also"]} if p["kind"] in ("agency", "fair") or p["kind"] == "fire" and p["also"] else {}),
          **({"counties": [c["name"] for c in p["counties"]]} if p["kind"] == "fire" and len(p["counties"]) > 1 else {}),
          **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
@@ -619,6 +653,73 @@ def build_fire(key, history, fixes, flags, reach, filing, revenue) -> dict:
             "also": revenue["revenue_name"].split(" / ")[-1].title() + " fire" if revenue["matched_on"] == "valuation" else "",
             **({"valueBlank": True} if filing["valuation_agrees"] == "blank on form" else {}),
             "agrees": revenue["finding"] == "agrees", "debt": debt, "notes": notes, **fixes_and_flags(fixes, flags)}
+
+
+def build_local(key, history, fixes, flags, filing, revenue, values, reviewed) -> dict:
+    """A township, airport authority or county agricultural society: totals, history and where its tax
+    falls. The 2025-26 notes rely on validation/township_airport_fair_filings_2025_check.csv in the
+    data repo; recheck them each year."""
+    group, county, listed_as = key
+    kind, word, _ = LOCAL[group]
+    name = DISPLAY.get(listed_as, re.sub(r"^St ", "St. ", listed_as))
+    if kind == "township":
+        name = re.sub(f" {county}$", f", {county}", name)
+    slug, now, rows = slugify(name), history[FY], history_rows(history)
+    waiver = now["filing_status"] == "no_data"
+    for r in rows:  # a year with no figures is not a $0 budget
+        if r[0] in history and history[r[0]]["filing_status"] == "no_data":
+            r[1:] = [None] * 5
+    notes = list(NOTES.get(slug, []))
+    if waiver:
+        notes.append(f"This {word} filed a one-page waiver for 2025-26 instead of a budget, so there are no 2025-26 figures to show.")
+    paid = {k: num(filing[k + "_payments"]) or 0 for k in ("bond", "airport_loan", "bank_loan", "other_debt")}
+    said = [f"${v:,.2f}".replace(".00", "") + text for v, text in (
+        (paid["bond"], " in bond payments"), (paid["airport_loan"], " to repay interest-free airport loans"),
+        (paid["bank_loan"], " in payments on bank loans or similar"), (paid["other_debt"], " in other debt payments")) if v]
+    if said:
+        notes.append(f"The {word} reports no bond debt, but its 2025-26 budget includes {' and '.join(said)}. " + (
+            f"The $0 debt figure may leave something out. Ask the {word} before using it." if paid["bond"]
+            else f"The form doesn't say how much it still owes. Ask the {word}."))
+    blank = filing["valuation_agrees"] == "blank on form" and (num(now["valuation"]) or 0) > 0
+    if blank:
+        notes.append("The cover of the budget form leaves taxable value blank. The figure here comes from the state's data and closely agrees with Department of Revenue records.")
+    if rows[0][0] > "2000-2001":
+        notes.append(f"The state's data lists this {word} under this name starting in {short_year(rows[0][0])}. We don't know whether it had a budget, or another name, before that.")
+    for a, b, c in zip(rows, rows[1:], rows[2:]):
+        if a[3] and b[3] == 0 and c[3]:
+            notes.append(f"Debt is $0 in {short_year(b[0])}, between years with debt. " + (
+                f"The form for that year says $0 too. Ask the {word} what happened." if reviewed.get((listed_as, b[0]), ("",))[0] == "state_value_confirmed"
+                else "The filing isn't online, so we couldn't check it." if b[0] < "2012-2013" else "We haven't checked that year against the filing."))
+    # Cities and villages get half of the township tax collected inside them, so more can be levied than requested
+    asked, levied = num(now["total_property_tax"]) or 0, num(revenue["revenue_tax_levied"]) or 0
+    more = kind == "township" and levied > 1.01 * asked
+    if more and slug not in NOTES:
+        shown, actual = (f"${100 * t / num(v):.3f}" for t, v in ((asked, now["valuation"]), (levied, revenue["revenue_valuation"])))
+        rates = f"The rate owners pay is about {actual} per $100, not the {shown} shown here." if actual != shown else "The gap is too small to change the rate shown here."
+        notes.append(f"The township requests ${asked:,.0f} in property tax, but the Department of Revenue lists ${levied:,.0f} as levied. One likely reason is a state law that gives cities and villages half of the township tax collected inside them. {rates}")
+    # Whose property it taxes: the taxable value on an airport's form is its city's or its county's
+    area = {"township": "township", "fair": "county", "airport": ""}[kind]
+    value, city = num(now["valuation"]) or 0, ""
+    if kind == "airport" and now["total_property_tax"] not in ("", "0.00"):
+        near = [(abs(value / v - 1), t, n) for (t, c, n), v in values.items() if c == county and v and abs(value / v - 1) < 0.006]
+        if not near:
+            raise SystemExit(f"{name}: can't tell which property it taxes")
+        _, t, n = min(near)
+        area, city = ("county", "") if t == COUNTY else ("city", DISPLAY.get(n, n))
+    if kind == "fair" and value and abs(value / values[COUNTY, county, county] - 1) > 0.006:
+        raise SystemExit(f"{name}: taxable value is not the county's")
+    found = revenue["finding"]
+    if found not in ("agrees", "levied_through_city", "tax_differs", "valuation_differs", "auditor_only_no_tax"):
+        raise SystemExit(f"{name}: no wording for the Revenue finding {found}")
+    debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
+    if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
+        debt["partialInterest"] = True
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": kind, "county": county,
+            "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
+            **({"also": f"{county} Fair"} if kind == "fair" else {}),
+            **({"area": area} if area else {}), **({"city": city, "citySlug": slugify(city)} if city else {}),
+            **({"valueBlank": True} if blank else {}), **({"waiver": True} if waiver else {"debt": debt}),
+            **({"levied": levied} if more else {}), "revenue": found, "notes": notes, **fixes_and_flags(fixes, flags)}
 
 
 def build_sid(key, history, fixes, flags, nickname, gaps) -> dict:

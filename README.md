@@ -24,6 +24,8 @@ For each of 370 sanitary and improvement districts (SIDs): property tax, tax rat
 
 For each of 410 rural and suburban fire districts: property tax, tax rate, total budget, bond debt, history since 2000-01 and the counties it taxes. County lists include every fire district that taxes property there; 171 districts cross county lines. All 2025-26 figures were compared with the filings, and 14 districts have corrections. There are no income or spending details yet.
 
+For each of 330 townships, 48 airport authorities and 82 county agricultural societies, which run county fairs: property tax, tax rate, total budget, bond debt, history since 2000-01 and whose property it taxes. All 2025-26 figures were compared with the filings, and nine places have corrections. Six others filed waivers and have no 2025-26 figures. Some others have no 2025-26 record in the state's data, so they have no page. They include 15 Harlan County townships that levied no tax and the Omaha, Beatrice, Crete, Gothenburg and Sargent airports. There are no income or spending details yet.
+
 For five Omaha and Lincoln agencies (Omaha's transit authority, the Omaha-Douglas and Lincoln-Lancaster public building commissions, and Lancaster County's railroad safety district and jail agency): property tax, tax rate, total budget, debt, history and what each one does. Their 2025-26 figures were compared with the filings, and one was corrected. The jail agency has two tax rates, so its page shows both and leaves out past rates and taxable values.
 
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
@@ -38,7 +40,7 @@ python3 check_data.py ../nebraska-budget-data
 python3 -m http.server
 ```
 
-`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 243,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
+`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 306,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
 
 ## Notes on the data
 
