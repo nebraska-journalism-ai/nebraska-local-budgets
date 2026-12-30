@@ -17,7 +17,11 @@ def plain(s):
 
 def rows(name):
     with open(SRC / name, newline="", encoding="utf-8") as f:
-        yield from csv.DictReader(f)
+        for r in csv.DictReader(f):
+            # An unquoted comma would cut off the text on the page
+            if None in r or None in r.values():
+                sys.exit(f"{name}: a row has the wrong number of columns: {list(r.values())[:4]}")
+            yield r
 
 
 places = {}
@@ -30,6 +34,8 @@ kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": 
          "Sanitary Improvement Districts": "sid", "Miscellaneous Districts": "agency",
          "Fire Districts": "fire", "Townships": "township", "Airport Authorities": "airport",
          "Agricultural Societies": "fair", "Cemetery Districts": "cemetery"}
+SPECIAL = {"Miscellaneous Districts", "Health Care Facilities", "Historical Societies",
+           "Community Redevelopment Author", "Road Improvement Districts", "Water Districts"}
 # School taxes the state's data gets wrong, which the app must leave out
 withheld = {(r["county_name"], r["subdivision_name"], r["fiscal_year"])
             for r in rows("validation/flags.csv") if r["rule"] == "common_levy_missing"}
@@ -54,6 +60,12 @@ def same(where, ours, source):
 # 1. Every year of every headline figure
 for r in rows("nebraska_budgets_checked.csv"):
     p = places.get((kinds.get(r["subdivision_type"]), r["county_name"], plain(r["subdivision_name"])))
+    if p is None and r["subdivision_type"] in SPECIAL:
+        p = places.get(("special", r["county_name"], plain(r["subdivision_name"])))
+        if p is None and r["fiscal_year"] == "2025-2026" and r["filing_status"] != "no_data":
+            bad.append(f"{r['subdivision_name']}: no page")
+        if p is None:
+            continue
     if p is None:
         if r["subdivision_type"] in kinds and kinds[r["subdivision_type"]] in ("school", "district", "sid", "fire", "township", "airport", "fair", "cemetery") and r["fiscal_year"] == "2025-2026":
             bad.append(f"{r['subdivision_name']}: no page")
@@ -64,7 +76,7 @@ for r in rows("nebraska_budgets_checked.csv"):
     if len(h) != 1:
         bad.append(f"{p['name']} {r['fiscal_year']}: {len(h)} rows")
         continue
-    if p["kind"] in ("sid", "fire", "township", "airport", "fair", "cemetery") and r["filing_status"] == "no_data":
+    if p["kind"] in ("sid", "fire", "township", "airport", "fair", "cemetery", "special") and r["filing_status"] == "no_data":
         checked += 1
         if h[0][1:] != [None] * 5:
             bad.append(f"{p['name']} {r['fiscal_year']}: shows figures for a year with none")
@@ -75,6 +87,16 @@ for r in rows("nebraska_budgets_checked.csv"):
             checked += 1
             if h[0][1] is not None:
                 bad.append(f"{p['name']} {r['fiscal_year']}: shows a tax figure known to be wrong")
+        elif p["kind"] == "special" and (f == "valuation" or p["type"] == "health") and not float(r[f] or 0):
+            # A $0 taxable value means missing, and health departments' forms have no place for tax, value or debt
+            checked += 1
+            if h[0][i] is not None and not (p["type"] == "health" and i > 3 and h[0][i] == 0):
+                bad.append(f"{p['name']} {r['fiscal_year']} {f}: app {h[0][i]}, source has none")
+        elif p["kind"] == "special" and p["type"] == "health" and i < 4:
+            # South Heartland's 2004-05 record has a stray taxable value; the page leaves it out
+            checked += 1
+            if h[0][i] is not None or (p["slug"], r["fiscal_year"], f) != ("south-heartland-district-health-department", "2004-2005", "valuation"):
+                bad.append(f"{p['name']} {r['fiscal_year']} {f}: health department figure not expected")
         elif p["kind"] == "cemetery" and f == "valuation" and (r["subdivision_name"], r["fiscal_year"]) in no_value:
             checked += 1
             if h[0][2] is not None or not any("taxable value blank" in n and f"{r['fiscal_year'][:5]}{r['fiscal_year'][7:]}" in n for n in p["notes"]):
@@ -108,7 +130,7 @@ for name in ("city_detail", "county_detail"):
 
 # 3. Rows shown must add to the total shown
 for p in places.values():
-    if p.get("waiver") or p["kind"] in ("school", "district", "sid", "agency", "fire", "township", "airport", "fair", "cemetery"):
+    if p.get("waiver") or p["kind"] in ("school", "district", "sid", "agency", "fire", "township", "airport", "fair", "cemetery", "special"):
         continue
     for n in range(3):
         for part, total in (("income", "incomeTotal"), ("kinds", "spending"), ("purposes", "spending")):
@@ -508,6 +530,106 @@ for f in (DATA / "counties").glob("*.json"):
             bad.append(f"{p['name']}: wrong on the {f.stem} list")
         if f.stem != "multiple-counties" and x.get("home", p["county"]) != p["county"] or f.stem != "multiple-counties" and ("home" in x) == (p["countySlug"] == f.stem):
             bad.append(f"{p['name']}: wrong home county on the {f.stem} list")
+# 13. Hospital, public health and other special districts, against what the filings say, the Department
+# of Revenue's own list and the counties each health department says it serves
+specials = {p["listedAs"]: p for p in places.values() if p["kind"] == "special"}
+filings = {r["subdivision_name"]: r for r in rows("validation/special_filings_2025_check.csv")}
+if len(specials) != 76 or {n for n, r in filings.items() if r["budget_filing"]} != set(specials):
+    bad.append(f"{len(specials)} special district pages and {len(filings)} filings")
+fixed = {(r["subdivision_name"], r["field"]) for r in rows("validation/corrections.csv")
+         if r["subdivision_type"] in SPECIAL and r["fiscal_year"] == "2025-2026"}
+revenue = {r["auditor_name"]: r for r in rows("validation/revenue_comparison.csv")
+           if r["tax_year"] == "2025" and r["subdivision_type"] in SPECIAL}
+listed, per_county = {}, {}
+for r in next(iter(read_xlsx(SRC / "revenue/taxsubdiv_allcnty_compvtr_2024-2025.xlsx").values())).values():
+    if r.get("O") == "MISC. DIST.":
+        listed.setdefault(" ".join(r["P"].split()), []).append((plain(r["N"]), round(float(r["U"])), float(r["V"])))
+county_slugs = {p["slug"] for p in places.values() if p["kind"] == "county"}
+WHAT = {"Health Care Facilities": ("hospital", "health"), "Historical Societies": ("history",), "Community Redevelopment Author": ("cra",),
+        "Road Improvement Districts": ("road",), "Water Districts": ("drainage",),
+        "Miscellaneous Districts": ("hall", "jparec", "jpafair", "jpacareer", "reclamation", "safety", "sanitary")}
+for name, p in specials.items():
+    r, v = filings[name], revenue[name]
+    health = r["valuation_agrees"] == "not on form"
+    checked += 1
+    if p["type"] not in WHAT[r["subdivision_type"]] or (p["type"] == "health") != health or bool(p.get("serves")) != health or bool(p.get("debt")) == health:
+        bad.append(f"{p['name']}: wrong type")
+    for i, (f, field) in enumerate((("property_tax", "total_property_tax"), ("valuation", "valuation"), ("debt", "outstanding_debt_total"),
+                                    ("resources", "total_resources_available"), ("budget", "total_disbursements")), 1):
+        if r[f + "_agrees"] in ("not on form", "blank on form"):
+            checked += 1
+            if p["history"][-1][i] is not None:
+                bad.append(f"{p['name']} {f}: shown, but the form has none")
+        else:
+            same(f"{p['name']} filing {f}", p["history"][-1][i], r[f + "_filing"])
+        if (r[f + "_agrees"] == "no") != ((name, field) in fixed):
+            bad.append(f"{p['name']} {f}: check file and corrections disagree")
+    # Debt payments the $0, or bond-only, debt figure leaves out
+    bond, other, owed = float(r["bond_payments"]), float(r["other_debt_payments"]), float(r["debt_filing"] or 0)
+    want = [x for x, y in ((bond, not owed), (other, not owed or other > 1000)) if x and y]
+    owes = [n for n in p["notes"] if "in debt payments" in n or "in bond payments" in n or "in other debt payments" in n]
+    checked += 1
+    if len(owes) != bool(want) or any(f"${x:,.2f}".replace(".00", "") not in owes[0] for x in want):
+        bad.append(f"{p['name']}: debt payments missing or wrong in its note")
+    if p["revenue"] != v["finding"]:
+        bad.append(f"{p['name']}: Department of Revenue comparison shown wrong")
+    for y in p.get("badValue", ()):
+        if not next(h[2] for h in p["history"] if h[0] == y):
+            bad.append(f"{p['name']}: {y} has no taxable value to call wrong")
+    # A rate far from this place's usual one must be left out or carry a flag or note
+    rates = {h[0]: h[1] / h[2] for h in p["history"] if h[1] and h[2] and h[0] not in p.get("badValue", ())}
+    checked += 1
+    if rates and max(rates.values()) > 0.002:
+        bad.append(f"{p['name']}: tax rate of ${100 * max(rates.values()):.2f} per $100 can't be right")
+    if p["type"] == "history" and (p["history"][-1][1] / p["history"][-1][2] > 0.0000301) != any("before calling the rate a violation" in n for n in p["notes"]):
+        bad.append(f"{p['name']}: tax rate above the usual limit not explained")
+    # The pages say whose property is taxed, so the taxable values must agree (within 0.6%)
+    if p.get("area"):
+        whose = (p["city"] if p["area"] == "city" else p["county"])
+        checked += 1
+        if abs(p["history"][-1][2] / values[whose] - 1) > 0.006:
+            bad.append(f"{p['name']}: taxable value is not {whose}'s")
+    where = p.get("serves") or p["counties"]
+    if any(x["slug"] not in county_slugs for x in where) or len({x["slug"] for x in where}) != len(where):
+        bad.append(f"{p['name']}: unknown or repeated county")
+    if p["counties"]:
+        found = [(c, n) for n in v["revenue_name"].split(" / ") for c, n, tax in listed.get(n, []) if tax]
+        for x in p["counties"]:
+            checked += 1
+            if (plain(x["name"][:-len(" County")]), x["value"]) not in found:
+                bad.append(f"{p['name']} in {x['name']}: not matched to one row in the source")
+            if abs(x["share"] - x["value"] / sum(y["value"] for y in p["counties"])) > 0.0001:
+                bad.append(f"{p['name']} in {x['name']}: wrong share")
+        if abs(sum(x["value"] for x in p["counties"]) - float(v["revenue_valuation"])) > len(p["counties"]):
+            bad.append(f"{p['name']}: counties do not add to the Department of Revenue's total")
+    elif p["history"][-1][1] and v["finding"] not in ("levied_through_city", "auditor_only_with_tax"):
+        bad.append(f"{p['name']}: no county listed")
+    for slug in {x["slug"] for x in where} | {p["countySlug"]}:
+        per_county.setdefault(slug, set()).add(p["slug"])
+served = [x["slug"] for p in specials.values() for x in p.get("serves", ())]
+# Every county but the three served by departments with no page here (2026 report, table 1)
+if county_slugs - set(served) != {"dakota-county", "douglas-county", "lancaster-county"} or len(served) != len(set(served)):
+    bad.append(f"Health departments serve {len(set(served))} counties, listed {len(served)} times")
+for f in (DATA / "counties").glob("*.json"):
+    there = [x for x in json.loads(f.read_text(encoding="utf-8")) if x["type"] in SPECIAL and x.get("page")]
+    there = [x for x in there if any(q["slug"] == x["page"] for q in specials.values())]
+    if sorted(x["page"] for x in there) != sorted(per_county.get(f.stem, ())):
+        bad.append(f"{f.stem}: special districts listed do not match those that tax property or serve people there")
+    for x in there:
+        p = next(q for q in specials.values() if q["slug"] == x["page"])
+        checked += 1
+        if (x["name"], x["pdf"], x["type"]) != (p["name"], p["pdf"], filings[p["listedAs"]]["subdivision_type"]) or x["spending"] != p["history"][-1][5] or (x["tax"] or 0) != (p["history"][-1][1] or 0):
+            bad.append(f"{p['name']}: wrong on the {f.stem} list")
+        away = f.stem != "multiple-counties" and p["countySlug"] != f.stem
+        if ("home" in x or "spans" in x) != away or "spans" in x and (p["county"] != "Multiple Counties" or x["spans"] != len(p.get("serves") or p["counties"])) or "home" in x and x["home"] != p["county"]:
+            bad.append(f"{p['name']}: wrong home on the {f.stem} list")
+for x in json.loads((DATA / "index.json").read_text(encoding="utf-8")):
+    if x["kind"] == "special":
+        p = next(q for q in specials.values() if q["slug"] == x["slug"])
+        where = [c["name"] for c in p.get("serves") or p["counties"]]
+        checked += 1
+        if x.get("counties", where) != where or len(where) > 1 and "counties" not in x or x["type"] != p["type"]:
+            bad.append(f"{p['name']}: wrong counties in the search list")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

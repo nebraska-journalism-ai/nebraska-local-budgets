@@ -5,8 +5,9 @@
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
 village, county, school district, multi-county district, sanitary and improvement district, fire
-district, township, airport authority, agricultural society, cemetery district and Omaha or Lincoln agency) and data/counties/<slug>.json
-(every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
+district, township, airport authority, agricultural society, cemetery district, Omaha or Lincoln
+agency, and hospital, public health or other special district) and data/counties/<slug>.json
+(every government filed in that county, and the multi-county districts that tax or serve it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
 
@@ -34,6 +35,7 @@ HOME = {"Farnam Cemetery District": "Lincoln County"}
 # Past taxable values that match the form but can't be right, so no tax rate is calculated
 WRONG_VALUE = {"Ash Hollow Cemetery District 3": "2014-2015", "Forest Lawn Rural Cemetery District": "2012-2013",
                "West Garden Cemetery District 1": "2019-2020"}
+MULTIPLE = "Multiple Counties"
 TYPE_ALIASES = {"Municipalities": CITY}
 # The five largest "Miscellaneous Districts," as the state lists them, with words people may search for
 MISC = "Miscellaneous Districts"
@@ -52,6 +54,49 @@ AGENCIES = {
         "name": "Lancaster County Correctional Facility Joint Public Agency", "type": "jail", "also": "Jail agency, Lincoln",
         "twoRates": {"page": 13, "county": {"tax": 2000000, "value": 47129281782}, "city": {"tax": 2430000, "value": 38482346192}}},
 }
+# The rest: hospital, public health, history, redevelopment, road, drainage and other districts.
+# (state's type, how many filed budgets rather than waivers)
+SPECIAL = {MISC: 11, "Health Care Facilities": 27, "Historical Societies": 21, "Community Redevelopment Author": 6,
+           "Road Improvement Districts": 4, "Water Districts": 7}
+SPECIAL_TYPES = {"Historical Societies": "history", "Community Redevelopment Author": "cra",
+                 "Road Improvement Districts": "road", "Water Districts": "drainage"}
+MISC_TYPES = {"Belvidere Community Building District": "hall", "Byron Community Building District": "hall", "Hubbell Community Hall": "hall",
+              "Cedar Bluffs Recreational Facilities Joint Public": "jparec", "Lancaster County Fairgrounds Joint Public Agency": "jpafair",
+              "Pathways 2 Tomorrow": "jpacareer", "Loup Basin Reclamation District": "reclamation", "Twin Loups Reclamation District": "reclamation",
+              "Madison County Railroad Transportation Safety Dist": "safety", "Saline County Crete Railroad Transportation Safety": "safety",
+              "Sanitary District of Norfolk": "sanitary"}
+# What each page calls the place in its notes
+SPECIAL_WORDS = {"hospital": "district", "health": "department", "history": "society", "cra": "authority",
+                 "jparec": "agency", "jpafair": "agency", "jpacareer": "agency"}
+# Counties each health department serves. From Table 1 of the departments' 2026 report to the Legislature
+HEALTH_REPORT = "https://nebraskalegislature.gov/FloorDocs/109/PDF/Agencies/Health_and_Human_Services__Department_of/127_20261130-102522.pdf"
+SERVES = {
+    "Central District Health Department": "Hall, Hamilton, Merrick",
+    "East Central District Health Department": "Boone, Colfax, Nance, Platte",
+    "Elkhorn Logan Valley Public Health Department": "Burt, Cuming, Madison, Stanton",
+    "Four Corners Health Department": "Butler, Polk, Seward, York",
+    "Loup Basin Public Health Department": "Blaine, Custer, Garfield, Greeley, Howard, Loup, Sherman, Valley, Wheeler",
+    "North Central District Health Department": "Antelope, Boyd, Brown, Cherry, Holt, Keya Paha, Knox, Pierce, Rock",
+    "Northeast Nebraska Public Health Department": "Cedar, Dixon, Thurston, Wayne",
+    "Panhandle Public Health Department": "Banner, Box Butte, Cheyenne, Dawes, Deuel, Garden, Grant, Kimball, Morrill, Scotts Bluff, Sheridan, Sioux",
+    "Public Health Solutions": "Fillmore, Gage, Jefferson, Saline, Thayer",
+    "Sarpy-Cass Health Department": "Cass, Sarpy",
+    "South Heartland District Health Department": "Adams, Clay, Nuckolls, Webster",
+    "Southeast District Health Department": "Johnson, Nemaha, Otoe, Pawnee, Richardson",
+    "Southwest Nebraska Public Health Department": "Chase, Dundy, Frontier, Furnas, Hayes, Hitchcock, Keith, Perkins, Red Willow",
+    "Three Rivers Public Health Department": "Dodge, Saunders, Washington",
+    "Two Rivers Public Health Department": "Buffalo, Dawson, Franklin, Gosper, Harlan, Kearney, Phelps",
+    "West Central District Health Department": "Arthur, Hooker, Lincoln, Logan, McPherson, Thomas"}
+# Taxable values that can't be right, so no tax rate is calculated. Bell Creek's and Arapahoe's match the
+# form; the filings for Gothenburg, Norfolk and Beaver City aren't online; Gordon's form is blank
+SPECIAL_WRONG_VALUE = {
+    "Arapahoe CRA": ["2017-2018"], "Beaver City CRA": ["2006-2007", "2008-2009", "2009-2010"],
+    "Bell Creek Drainage District": ["2020-2021", "2023-2024", "2024-2025", "2025-2026"], "Gothenburg Hospital District": ["2010-2011"],
+    "Sanitary District of Norfolk": ["2000-2001"], "Gordon Memorial Hospital District": ["2013-2014"]}
+ALSO = {"Lancaster County Fairgrounds Joint Public Agency": "Sandhills Global Event Center, Lancaster Event Center", "Pathways 2 Tomorrow": "P2T career academy, West Point",
+        "Washington County Historical Association": "Washington County Historical Society",
+        "Cheyenne County Historical Association": "Cheyenne County Historical Society",
+        "Warren Memorial Hospital": "Friend hospital", "Public Health Solutions": "Public Health Solutions health department"}
 PEERS = 10
 
 INCOME = {
@@ -129,13 +174,18 @@ RULES = {
 FIELDS = {
     "outstanding_debt_principal": "Bond debt before interest",
     "outstanding_debt_interest": "Interest on bond debt", "outstanding_debt_total": "Bond debt",
+    "property_tax_bonds": "Property tax for bonds", "property_tax_other": "Property tax for everything but bonds",
     "total_property_tax": "Property tax", "valuation": "Taxable value",
     "total_property_tax/valuation": "Property tax against taxable value",
     "total_resources_available": "Money available",
     "total_disbursements": "Budgeted spending",
 }
 # Names the state's data spells differently from the place itself
-DISPLAY = {"J Precinct Mt Pleasant Cemetery District": "J Precinct (Mt. Pleasant) Cemetery District",
+DISPLAY = {"Cedar Bluffs Recreational Facilities Joint Public": "Cedar Bluffs Recreational Facilities Joint Public Agency",
+           "Madison County Railroad Transportation Safety Dist": "Madison County Railroad Transportation Safety District",
+           "Saline County Crete Railroad Transportation Safety": "Saline County-Crete Railroad Transportation Safety District",
+           "Platte Valley Drainage District Colfax County": "Platte Valley Drainage District, Colfax County",
+           "J Precinct Mt Pleasant Cemetery District": "J Precinct (Mt. Pleasant) Cemetery District",
            "Union Lincoln Precinct Cemetery District": "Union (Lincoln Precinct) Cemetery District",
            "Mt Hope Hewitt Cemetery District 5": "Mt. Hope Hewitt Cemetery District 5",
            "LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward",
@@ -166,6 +216,18 @@ PARTIAL_INTEREST = {"papio-missouri-river-natural-resources-district",
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
 NOTES = {
+    "plains-historical-society": ["The filing opens with a January 2026 letter from the state auditor's office. It says the society's debit card was used in 2024 for purchases that appeared to be personal, and that a full audit wasn't needed at that time. The letter recommends changes and is on pages 1 to 9."],
+    "york-county-historical-society": ["The filing has two budgets. The one we use (pages 2 and 3) requests $4,337.34 in property tax, which agrees with Department of Revenue records. Pages 8 and 9 have another that requests $35,700, with a notice marked “In Violation.” Ask the society or county what happened."],
+    "callaway-hospital-district": ["Property tax fell from $311,100 in 2024-25 to $40,800 in 2025-26. The filing and Department of Revenue records both show $40,800. All of the drop is the tax for repaying bonds, which went from $270,300 to $0. The rest of the tax stayed at $40,800. The district still reports $440,000 in bond principal, so ask how it plans to pay that."],
+    "sheridan-county-historical-society": ["The 2024-25 form budgets $625,000, far more than the years before and after. We checked it, and the state's figure matches the form. Ask the society what it was for."],
+    "saline-county-historical-society": ["The 2016-17 filing has two budgets. The first requests $22,563.89 in property tax. The amended one (pages 14 and 15) requests $82,563.89, and that is the amount the state has."],
+    "bell-creek-drainage-district": ["The $1,253 may not be a property tax. The district's 2024-25 form lists a similar amount and says it is \"actually a special assessment - NOT a property tax levy.\" The 2025-26 form lists it as property tax without that note, and the Department of Revenue doesn't list the district.", "The charge may not have been collected. The board voted in July 2025 for \"no levy in 2026\" (2025-26 filing, page 10), but the form still lists $1,253.02. Ask the district.", "The 1,211 on the form's taxable value line isn't dollars of property value. A letter with the 2024-25 filing says the county assessor doesn't certify a value because the district uses \"units of benefit.\" So we don't show a tax rate. The two years before list the same number."],
+    "byron-community-building-district": ["The 2025-26 form leaves taxable value blank. The Department of Revenue lists $178,099,633, which would make the tax rate about $0.002 per $100.", "On the cover of the 2018-19 form, $4,130 in property tax is crossed out and $4,212.60 is written in. The hearing notice says $4,130. We show the state's figure, $4,130."],
+    "arapahoe-community-redevelopment-authority": ["Past years' debt: the 2020-21 form lists $45,000 before interest. The years around it suggest $450,000, with a digit missing. Ask the authority before using it."],
+    "southwest-nebraska-public-health-department": ["On the form, the typed budget total is crossed out and replaced with one that is $600,000 higher. We use the replacement, as the state does."],
+    "cotterell-diking-and-drainage-district": ["The district requests no property tax. It charges a special assessment instead, and the 2025-26 form lists $3,300."],
+    "north-bend-drainage-district": ["The district requests no property tax. It charges a special assessment instead, and the 2025-26 form lists $65,000."],
+    "madison-county-railroad-transportation-safety-district": ["The Department of Revenue also lists this district with no property tax in 2025."],
     "farnam-cemetery-district": ["The state lists this district under “Multiple Counties”. We show it under Lincoln County because it files its budget there."],
     "union-lincoln-precinct-cemetery-district": ["The waiver is on the 2024-25 form, but it was stamped received in August 2025 and the state lists it under 2025-26."],
     "ash-hollow-cemetery-district-3": ["Past years' taxable value: the 2014-15 form lists $34,932,793, which is only the Keith County part. Garden County's part is missing."],
@@ -406,11 +468,27 @@ def main() -> None:
             counts[key[0]] += 1
     if filings or any(counts[t] != n for t, (_, _, n) in LOCAL.items()):
         raise SystemExit(f"Wrong number of townships, airports, agricultural societies or cemetery districts: {dict(counts)}")
+    filings = {(r["subdivision_type"], r["subdivision_name"]): r for r in read(src / "validation/special_filings_2025_check.csv")}
+    blank_forms = defaultdict(set)
+    for r in read(src / "validation/reviewed.csv"):
+        if r["outcome"] == "not_on_filing" and r["field"] == "valuation":
+            blank_forms[r["subdivision_name"]].add(r["fiscal_year"])
+    specials, counts = {}, defaultdict(int)
+    for key in history:
+        if key[0] in SPECIAL and key[2] not in AGENCIES and FY in history[key] and history[key][FY]["filing_status"] != "no_data":
+            d = build_special(key, history[key], fixes[key], flags[key], filings.pop((key[0], key[2])),
+                              revenue[key[0], key[2]], values, gaps, reach[key[0], key[2]], blank_forms[key[2]])
+            if any(d["slug"] in group for group in (places, schools, districts, sids, agencies, fires, locals_, specials)):
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            specials[d["slug"]] = d
+            counts[key[0]] += 1
+    if counts != SPECIAL or any(r["budget_filing"] for r in filings.values()):
+        raise SystemExit(f"Wrong number of hospital, health and other special districts: {dict(counts)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if not any(slug in group for group in (places, schools, districts, sids, agencies, fires, locals_)):
+        if not any(slug in group for group in (places, schools, districts, sids, agencies, fires, locals_, specials)):
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
@@ -422,32 +500,33 @@ def main() -> None:
     places.update(agencies)
     places.update(fires)
     places.update(locals_)
-    fire_named = {(d.get("filedUnder", d["county"]), d["listedAs"]): d for d in list(fires.values()) + list(locals_.values())}
+    places.update(specials)
+    paged = {(d["group"], d.get("filedUnder", d["county"]), d["listedAs"]): d for group in (fires, locals_, specials) for d in group.values()}
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
     for slug, place in places.items():
         place.pop("_rates", None)
-        write(out / "places" / f"{slug}.json", place)
+        write(out / "places" / f"{slug}.json", {k: v for k, v in place.items() if k != "group"})
     for county, rows in in_county.items():
         write(out / "counties" / f"{slugify(county)}.json", [
             {"name": r["subdivision_name"], "type": r["subdivision_type"],
              **({"name": AGENCIES[r["subdivision_name"]]["name"], "page": slugify(AGENCIES[r["subdivision_name"]]["name"])}
                 if r["subdivision_type"] == MISC and r["subdivision_name"] in AGENCIES else {}),
-             **({"name": fire_named[county, r["subdivision_name"]]["name"], "page": fire_named[county, r["subdivision_name"]]["slug"]}
-                if r["subdivision_type"] == FIRE or r["subdivision_type"] in LOCAL else {}),
+             **({"name": paged[r["subdivision_type"], county, r["subdivision_name"]]["name"], "page": paged[r["subdivision_type"], county, r["subdivision_name"]]["slug"]}
+                if (r["subdivision_type"], county, r["subdivision_name"]) in paged else {}),
              "tax": whole(num(r["total_property_tax"])),
              "spending": whole(num(r["total_disbursements"])),
              "debt": whole(num(r["outstanding_debt_total"])),
              "status": r["filing_status"], "pdf": r["report_link"]}
             for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))] + [
-            # Fire and cemetery districts that tax property here but are listed under another county
-            {"name": d["name"], "type": FIRE if d["kind"] == "fire" else CEMETERY, "page": d["slug"],
-             **({"home": d["county"]} if d["county"] != county else {}),
+            # Districts that tax property here, or serve this county, but are listed under another county or "Multiple Counties"
+            {"name": d["name"], "type": d["group"], "page": d["slug"],
+             **({"spans": len(d.get("counties") or d["serves"])} if d["county"] == MULTIPLE else {"home": d["county"]} if d["county"] != county else {}),
              "tax": d["history"][-1][1], "spending": d["history"][-1][5], "debt": d["history"][-1][3],
              "status": "reported", "pdf": d["pdf"]}
-            for d in sorted(fires.values(), key=lambda d: d["name"]) + sorted((d for d in locals_.values() if d["kind"] == "cemetery"), key=lambda d: d["name"])
-            if d.get("filedUnder", d["county"]) != county and any(c["name"] == county for c in d["counties"])] + [
+            for d in sorted(fires.values(), key=lambda d: d["name"]) + sorted((d for group in (locals_, specials) for d in group.values()), key=lambda d: d["name"])
+            if d.get("filedUnder", d["county"]) != county and any(c["name"] == county for c in d.get("counties") or d.get("serves", []))] + [
             {"name": d["name"], "type": d["type"], "slug": d["slug"], "share": c["share"], "counties": len(d["counties"]),
              "tax": d["history"][-1][1], "spending": d["history"][-1][5], "pdf": d["pdf"]}
             for d in sorted(districts.values(), key=lambda d: (list(DISTRICTS.values()).index(d["type"]), d["name"]))
@@ -458,11 +537,14 @@ def main() -> None:
          **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
          **({"also": p["also"]} if p["kind"] in ("agency", "fair") or p["kind"] == "fire" and p["also"] else {}),
          **({"counties": [c["name"] for c in p["counties"]]} if p["kind"] in ("fire", "cemetery") and len(p["counties"]) > 1 else {}),
+         **({"type": p["type"], **({"also": p["also"]} if p.get("also") else {}),
+             **({"counties": [c["name"] for c in p.get("serves") or p["counties"]]} if len(p.get("serves") or p["counties"]) > 1 else {})} if p["kind"] == "special" else {}),
          **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
     for old in out.glob("*/*.json"):
-        if f"{old.parent.name}/{old.name}" not in keep:
+        # Leave files this script couldn't have made, such as a synced "name 2.json" copy
+        if f"{old.parent.name}/{old.name}" not in keep and re.fullmatch(r"[a-z0-9-]+\.json", old.name):
             old.unlink()
     print(f"{len(places)} places, {len(in_county)} county lists, "
           f"{sum(len(v) for v in in_county.values())} governments")
@@ -670,7 +752,7 @@ def build_fire(key, history, fixes, flags, reach, filing, revenue) -> dict:
     debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
     if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
         debt["partialInterest"] = True
-    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "fire", "county": county,
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "fire", "group": FIRE, "county": county,
             "countySlug": slugify(county), "counties": counties, "pdf": now["report_link"], "history": rows,
             # Two districts have a different name in the Department of Revenue's list
             "also": revenue["revenue_name"].split(" / ")[-1].title() + " fire" if revenue["matched_on"] == "valuation" else "",
@@ -750,7 +832,7 @@ def build_local(key, history, fixes, flags, filing, revenue, values, reviewed, r
     debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
     if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
         debt["partialInterest"] = True
-    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": kind, "county": county,
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": kind, "group": group, "county": county,
             "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
             **({"also": f"{county} Fair"} if kind == "fair" else {}),
             **({"filedUnder": filed_under} if filed_under != county else {}), **({"counties": counties} if kind == "cemetery" else {}),
@@ -758,6 +840,83 @@ def build_local(key, history, fixes, flags, filing, revenue, values, reviewed, r
             **({"area": area} if area else {}), **({"city": city, "citySlug": slugify(city)} if city else {}),
             **({"valueBlank": True} if blank else {}), **({"waiver": True} if waiver else {"debt": debt}),
             **({"levied": levied} if more else {}), "revenue": found, "notes": notes, **fixes_and_flags(fixes, flags)}
+
+
+def build_special(key, history, fixes, flags, filing, revenue, values, reviewed, reach, no_value) -> dict:
+    """A hospital, public health, history, redevelopment, road, drainage or other special district: totals,
+    history and where its tax falls. The 2025-26 notes rely on special_filings_2025_check.csv in the data
+    repo's validation folder; recheck them each year."""
+    group, county, listed_as = key
+    kind = SPECIAL_TYPES.get(group) or MISC_TYPES.get(listed_as) or ("health" if listed_as in SERVES else "hospital")
+    name = DISPLAY.get(listed_as, re.sub(r" CRA$", " Community Redevelopment Authority", listed_as))
+    word = SPECIAL_WORDS.get(kind, "district")
+    slug, now, rows = slugify(name), history[FY], history_rows(history)
+    health = kind == "health"
+    if health != (filing["valuation_agrees"] == "not on form"):
+        raise SystemExit(f"{name}: not on the form expected")
+    for r in rows:  # a year with no figures is not a $0 budget, and no district has $0 in taxable value
+        if r[0] in history and history[r[0]]["filing_status"] == "no_data":
+            r[1:] = [None] * 5
+        r[2] = r[2] or None
+        if health:  # the form has no place for property tax, taxable value or debt
+            if r[1] or r[3]:
+                raise SystemExit(f"{name}: property tax or debt in {r[0]}")
+            r[1:4] = [None] * 3
+    notes = list(NOTES.get(slug, []))
+    asked, value = num(now["total_property_tax"]) or 0, num(now["valuation"]) or 0
+    blank_years = [short_year(y) for y in sorted(no_value) if y != FY and num(history[y]["total_property_tax"]) and not num(history[y]["valuation"])]
+    if blank_years:
+        notes.append(f"The {' and '.join(blank_years)} form{'s leave' if len(blank_years) > 1 else ' leaves'} taxable value blank, and we found no county certificate in the filing. So there is no taxable value or tax rate for {'those years' if len(blank_years) > 1 else 'that year'}.")
+    owed = num(now["outstanding_debt_total"]) or 0
+    bond, other = num(filing["bond_payments"]) or 0, num(filing["other_debt_payments"]) or 0
+    said = lambda v: f"${v:,.2f}".replace(".00", "")
+    if health and other:
+        notes.append(f"The 2025-26 budget includes {said(other)} in debt payments, but the form has no place to say how much is owed. Ask the {word}.")
+    elif bond and not owed:
+        notes.append(f"The {word} reports no bond debt, but its 2025-26 budget includes {said(bond)} in bond payments. The $0 debt figure may leave something out. Ask the {word} before using it.")
+    elif other and not owed:
+        notes.append(f"The {word} reports no bond debt, but its 2025-26 budget includes {said(other)} in other debt payments. The form doesn't say how much it still owes. Ask the {word}.")
+    elif other > 1000:
+        notes.append(f"The debt shown here is only bonds. The 2025-26 budget also includes {said(other)} in other debt payments, and the form doesn't say how much is still owed on that debt. Ask the {word}.")
+    if rows[0][0] > "2004-2005" or rows[0][0] > "2000-2001" and not health:
+        notes.append(f"The state's data lists this {word} under this name starting in {short_year(rows[0][0])}. We don't know whether it had a budget, or another name, before that.")
+    for a, b, c in zip(rows, rows[1:], rows[2:]):
+        if a[3] and b[3] == 0 and c[3]:
+            notes.append(f"Debt is $0 in {short_year(b[0])}, between years with debt. " + (
+                f"The form for that year says $0 too. Ask the {word} what happened." if reviewed.get((listed_as, b[0]), ("",))[0] == "state_value_confirmed"
+                else "The filing isn't online, so we couldn't check it." if b[0] < "2012-2013" else "We haven't checked that year against the filing."))
+    if kind == "history" and value and 100 * asked / value > 0.00301:
+        notes.append(f"By our calculation, the tax rate is about {10000 * asked / value:.3f} cents per $100. State law sets a limit of 0.3 cents for county historical societies. The county board or voters can allow more. We found no explanation in the filing. Ask the society and the county before calling the rate a violation.")
+    counties = taxed_counties(reach)
+    found = revenue["finding"]
+    if bool(counties) != bool(asked and found in ("agrees", "auditor_missing_valuation")) or counties and county != MULTIPLE and county not in [c["name"] for c in counties]:
+        raise SystemExit(f"{name}: wrong counties")
+    if found not in ("agrees", "auditor_missing_valuation", "levied_through_city", "auditor_only_no_tax", "auditor_only_with_tax"):
+        raise SystemExit(f"{name}: no wording for the Revenue finding {found}")
+    # Whose property it taxes, when the taxable value on the form shows it is the whole city or county
+    area, city = "", listed_as[:-4] if kind == "cra" else ""
+    if kind == "cra" and asked:
+        area = "city"
+        if abs(value / values[CITY, county, city] - 1) > 0.006:
+            raise SystemExit(f"{name}: taxable value is not the city's")
+    if kind in ("history", "jpafair", "safety"):
+        area = "county"
+        if abs(value / values[COUNTY, county, county] - 1) > 0.006:
+            raise SystemExit(f"{name}: taxable value is not the county's")
+    debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
+    if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
+        debt["partialInterest"] = True
+    also = [listed_as] if kind == "cra" else [ALSO[listed_as]] if listed_as in ALSO else []
+    bad = SPECIAL_WRONG_VALUE.get(listed_as)
+    if bad and any(not num(history[y]["valuation"]) for y in bad):
+        raise SystemExit(f"{name}: a taxable value listed as wrong is already blank")
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "special", "type": kind, "group": group,
+            "county": county, "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
+            **({"also": also[0]} if also else {}), "counties": counties,
+            **({"serves": [{"name": f"{c} County", "slug": slugify(f"{c} County")} for c in SERVES[listed_as].split(", ")], "servesSource": HEALTH_REPORT} if health else {}),
+            **({"badValue": bad} if bad else {}), **({"area": area} if area else {}),
+            **({"city": city, "citySlug": slugify(city)} if city else {}),
+            **({} if health else {"debt": debt}), "revenue": found, "notes": notes, **fixes_and_flags(fixes, flags)}
 
 
 def build_sid(key, history, fixes, flags, nickname, gaps) -> dict:

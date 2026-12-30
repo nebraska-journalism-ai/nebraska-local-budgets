@@ -28,7 +28,9 @@ For each of 330 townships, 48 airport authorities and 82 county agricultural soc
 
 For each of 84 cemetery districts: property tax, tax rate, total budget, bond debt, history since 2000-01 and the counties it taxes. All 2025-26 figures were compared with the filings, and seven districts have corrections. Two others filed waivers and have no 2025-26 figures. There are no income or spending details yet.
 
-For five Omaha and Lincoln agencies (Omaha's transit authority, the Omaha-Douglas and Lincoln-Lancaster public building commissions, and Lancaster County's railroad safety district and jail agency): property tax, tax rate, total budget, debt, history and what each one does. Their 2025-26 figures were compared with the filings, and one was corrected. The jail agency has two tax rates, so its page shows both and leaves out past rates and taxable values.
+For each of 76 other special districts: property tax, tax rate, total budget, bond debt, history since 2000-01 and whose property it taxes. They are 11 hospital districts, 16 public health departments, 21 county historical societies, 6 community redevelopment authorities, 7 drainage districts, 4 road improvement districts and 11 others, such as reclamation districts and joint public agencies. All 2025-26 figures were compared with the filings, and two places have corrections. Another 63 filed waivers instead of budgets and have no page. Health department forms have no line for property tax, taxable value or debt, so those pages show the counties served and the total budget. There are no income or spending details yet.
+
+For five Omaha and Lincoln agencies (Omaha's transit authority, the Omaha-Douglas and Lincoln-Lancaster public building commissions, and Lancaster County's railroad safety district and jail agency): property tax, tax rate, total budget, debt, history and what each one does. Their 2025-26 figures were compared with the filings, and one was corrected. The jail agency has two tax rates, so its page shows both and leaves out past rates. Nine past taxable values were corrected because the state had counted Lincoln twice or recorded zero.
 
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 
@@ -42,7 +44,7 @@ python3 check_data.py ../nebraska-budget-data
 python3 -m http.server
 ```
 
-`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 306,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
+`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 326,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
 
 ## Notes on the data
 
