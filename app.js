@@ -49,9 +49,14 @@
     if (!k) return [];
     const byNumber = findSid(q);
     if (byNumber) return byNumber;
-    const late = (x) => x.p.kind === "sid" && x.s > 0;  // so SIDs don't crowd out other places
+    // "Blair fire" finds Blair Rural Fire District
+    const said = q.toLowerCase().replace(/[^a-z0-9 ]/g, "").split(/\s+/).filter((w) => w && w !== "and"), asksFire = said.some((w) => w.length > 2 && "fire".startsWith(w));
+    const words = (p) => `${p.name} ${p.also || ""}`.toLowerCase().replace(/[^a-z0-9 -]/g, "").split(/[ -]/);
+    const fire = (p) => (p.kind === "fire" && asksFire && said.every((w) => words(p).some((n) => n.startsWith(w))) ? 1 : 9);
+    // So SIDs and fire districts don't crowd out other places
+    const late = (x) => (x.s === 0 || (x.p.kind === "fire" && asksFire) ? 0 : x.p.kind === "sid" ? 2 : x.p.kind === "fire" ? 1 : 0);
     const score = (n) => (n === k ? 0 : n.startsWith(k) ? 1 : n.includes(k) ? 2 : 9);
-    return index.map((p) => ({ p, s: Math.min(score(flat(p.name)), p.also || p.nickname ? score(flat(p.also || p.nickname)) : 9) })).filter((x) => x.s < 9)
+    return index.map((p) => ({ p, s: Math.min(score(flat(p.name)), p.also || p.nickname ? score(flat(p.also || p.nickname)) : 9, fire(p)) })).filter((x) => x.s < 9)
       .sort((a, b) => late(a) - late(b) || a.s - b.s || b.p.population - a.p.population || byName(a.p, b.p)).slice(0, 8).map((x) => x.p);
   }
   function showMatches() {
@@ -174,7 +179,7 @@
 
   // ---------- sections ----------
   function tiles(p) {
-    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2] || [], out = [], isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency";
+    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2] || [], out = [], isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency", isFire = p.kind === "fire", basic = isDistrict || isSid || isAgency || isFire;
     if (isSid && !p.waiver && !now[1]) out.push(["$0", "Property tax", "It requested no property tax this year."]);
     if (now[0] === "2025-2026" && now[1] && !p.stateMissing) {
       let change = "";
@@ -182,16 +187,16 @@
         const pct = ((now[1] - before[1]) / before[1]) * 100;
         change = Math.abs(pct) < 0.05 ? " About the same as the year before." : ` ${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(1)}% from the year before.`;
       }
-      out.push([words(now[1]), "Property tax", `${isDistrict || isSid || isAgency ? "" : isSchool ? (p.students ? `${full(now[1] / p.students.total)} per student.` : "") : `${full(now[1] / p.population)} per resident.`}${change}`.trim()]);
+      out.push([words(now[1]), "Property tax", `${basic ? "" : isSchool ? (p.students ? `${full(now[1] / p.students.total)} per student.` : "") : `${full(now[1] / p.population)} per resident.`}${change}`.trim()]);
       if (p.twoRates) {
         const [a, b] = twoRates(p);
         out.push([rate(a + b), "Tax rate per $100 in Lincoln", `${rate(a)} in the rest of the county. About ${full((a + b) * 2500)} a year in Lincoln, or ${full(a * 2500)} elsewhere, on $250,000 of taxable value.`]);
       } else if (now[2]) {
         const r = MEASURES.rate.get(now, p);
-        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${isSid ? "SID" : isAgency ? AGENCY[p.type].short : isDistrict ? DISTRICT[p.type].short : isSchool ? (p.learningCommunity ? "Learning Community" : "school district") : p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
+        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${isSid ? "SID" : isFire ? "fire district" : isAgency ? AGENCY[p.type].short : isDistrict ? DISTRICT[p.type].short : isSchool ? (p.learningCommunity ? "Learning Community" : "school district") : p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
       }
     }
-    if (isSchool || isDistrict || isSid || isAgency) {
+    if (isSchool || basic) {
       if (now[5]) out.push([words(now[5]), "Total budget", "The most it can spend, including transfers between its own funds."]);
     } else if (!p.waiver && p.spending[2] != null) {
       const past = p.spending[0] == null ? "" : ` It spent ${words(p.spending[0])} in ${fy(p.years[0].y)}.`;
@@ -202,7 +207,7 @@
         : ["$0", "Bonds and warrants owed", "No debt reported on the budget form."]);
     } else if (p.debt) {
       out.push(p.debt.total ? [words(p.debt.total), "Bond debt", `${words(p.debt.principal || 0)} still owed plus ${words(p.debt.interest || 0)} in ${p.debt.partialInterest ? "interest listed on the form" : "future interest"}.`]
-        : ["$0", "Bond debt", isDistrict || isAgency ? "No bond debt reported on the budget form." : "No bonds reported on the budget form."]);
+        : ["$0", "Bond debt", isFire ? "No bond debt reported on the budget form. It doesn't ask about other loans." : isDistrict || isAgency ? "No bond debt reported on the budget form." : "No bonds reported on the budget form."]);
     }
     return `<div class="stats">${out.map(([n, l, d]) => `<div class="stat"><div class="num">${n}</div><div class="label"><strong>${l}</strong>${d}</div></div>`).join("")}</div>`;
   }
@@ -244,6 +249,24 @@
         <p>${p.waiver ? "" : "We compared 2025–26 property tax, taxable value, total budget and debt with the filing. Claude, an AI model, and software did the reading; no person has checked it. Any corrections are listed below. "}${p.history.length > 1 ? `Figures from ${p.waiver ? "past" : "earlier"} years come from the state auditor's data, and most have not been checked.` : p.waiver ? "The state's data has no budget figures for this district in any year." : ""}</p>
         <p>We haven't pulled income or spending details for SIDs. <a href="${esc(p.pdf)}">Open the filing</a> to see ${p.waiver ? "the waiver" : "them"}.</p></section>`;
   }
+  // ---------- fire districts ----------
+  function fireDistrict(p) {
+    const n = p.counties.length, d = p.debt;
+    const rows = p.counties.map((c) => `<tr><th scope="row">${link(c)}<span class="meter" style="width:${(c.share / p.counties[0].share * 100).toFixed(1)}%" aria-hidden="true"></span></th><td class="n">${both(c.value)}</td><td class="n">${share(c.share)}</td></tr>`).join("");
+    return `<section aria-labelledby="do-h"><h2 id="do-h">What it does</h2>
+        <p>Rural and suburban fire districts provide ${law("35-508", "fire protection and rescue")}. They can buy trucks and equipment, and run a volunteer or paid department. They can also ${law("35-514.02", "run an ambulance service or contract with a city")} or another fire district. ${law("35-517", "State law")} says all land outside cities and villages must be in a fire district. Some districts include a city or village too.</p></section>
+      <section aria-labelledby="in-h"><h2 id="in-h">Where its property tax comes from</h2>
+        ${n === 1 ? `<p>It taxes property only in ${link(p.counties[0])}. It may not cover all of the county.</p>` : `<p>It taxes property in ${n} counties, though it may cover only part of each. Each county's share of the taxable value shows about how much of the tax it pays.</p>
+        ${table(th("County") + th("Taxable value<br>in this district", "n") + th("Share", "n"), rows, "money")}`}
+        <p class="note">From the Nebraska Department of Revenue's 2025 list of taxing subdivisions.${p.also ? ` That list calls this district “${esc(p.also.replace(/ fire$/, ""))}.”` : ""} To find out which fire district an address is in, check its property tax statement or ask the county assessor.</p></section>
+      <section aria-labelledby="read-h"><h2 id="read-h">Before you use these numbers</h2>
+        <ul class="sources"><li><strong>Debt here means bonds.</strong> The form doesn't ask how much a district owes on bank loans, such as for a truck.</li>
+        ${d.partialInterest ? `<li><strong>The interest may be incomplete.</strong> The form lists ${d.interest ? `${full(d.interest)} in interest on ${full(d.principal)} owed` : `no interest on the ${full(d.principal)} owed`}. That can be right for bonds that are nearly paid off, but it may not be all the interest still to come.</li>` : ""}
+        <li><strong>The budget can include savings.</strong> A district can budget money it has set aside for a truck or building, even if it doesn't spend it this year. The filing shows what it spent in the past two years.</li></ul></section>
+      <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
+        <p>We compared 2025–26 property tax, ${p.valueBlank ? "" : "taxable value, "}total budget, resources and debt with the filing. Claude, an AI model, and software did the reading; no person has checked it. ${p.corrections.some((c) => c.year === "2025-2026") ? "We corrected what didn't match, as listed below. " : ""}${p.agrees ? "Property tax and taxable value also closely agree with Department of Revenue records. " : "Property tax or taxable value differs from Department of Revenue records, as noted above. "}Figures from earlier years come from the state auditor's data, and most have not been checked.</p>
+        <p>We haven't pulled income or spending details for fire districts. <a href="${esc(p.pdf)}">Open the filing</a> to see them.</p></section>`;
+  }
   // ---------- five Omaha and Lincoln agencies ----------
   const twoRates = (p) => [p.twoRates.county, p.twoRates.city].map((x) => (x.tax / x.value) * 100);
   const AGENCY = {
@@ -272,7 +295,7 @@
   function warnings(p) {
     const list = p.notes.slice();
     if (p.students && p.students.total < 150) list.push(`With ${p.students.total} students, a small change can swing the per-student figures. Compare with care.`);
-    if (p.kind !== "school" && p.kind !== "sid" && p.kind !== "agency" && p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
+    if (p.kind !== "school" && p.kind !== "sid" && p.kind !== "agency" && p.kind !== "fire" && p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
     return list.length ? `<div class="warn">${list.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : "";
   }
 
@@ -364,9 +387,9 @@
       const body = groups[t].sort((a, b) => (b.tax || 0) - (a.tax || 0) || byName(a, b)).map((r) => {
         const slug = r.page || (kind && known[`${kind}|${p.county}|${flat(r.name)}`]);
         const amount = (v) => (r.status === "no_data" ? "–" : both(v));
-        return `<tr><th scope="row">${slug && slug !== p.slug ? link({ slug, name: called(index.find((q) => q.slug === slug)) }) : esc(r.name)}</th><td class="n">${amount(r.tax)}</td><td class="n">${amount(r.spending)}</td><td>${r.pdf ? `<a href="${esc(r.pdf)}" aria-label="${esc(r.name)} filing, PDF">PDF</a>` : "–"}</td></tr>`;
+        return `<tr><th scope="row">${slug && slug !== p.slug ? link({ slug, name: called(index.find((q) => q.slug === slug)) }) : esc(r.name)}${r.home ? ` (based in ${esc(r.home)})` : ""}</th><td class="n">${amount(r.tax)}</td><td class="n">${amount(r.spending)}</td><td>${r.pdf ? `<a href="${esc(r.pdf)}" aria-label="${esc(r.name)} filing, PDF">PDF</a>` : "–"}</td></tr>`;
       }).join("");
-      return `<details${first.includes(t) ? " open" : ""}><summary>${esc(t)} (${groups[t].length})</summary>${table(th("Name") + th("Property tax", "n") + th("Total budget,<br>with transfers", "n") + th("Filing"), body)}</details>`;
+      return `<details${first.includes(t) ? " open" : ""}><summary>${esc(t)} (${groups[t].length})</summary>${t === "Fire Districts" ? `<p class="note">Every fire district that taxes property in ${esc(p.county)}. Dollar amounts are for the whole district, not just this county.</p>` : ""}${table(th("Name") + th("Property tax", "n") + th("Total budget,<br>with transfers", "n") + th("Filing"), body)}</details>`;
     }).join("") + `<h3>Districts that cross county lines</h3>
       <p>Each of these taxes property in at least part of ${esc(p.county)}. <strong>Dollar amounts are for the whole district,</strong> not just this county.</p>
       ${table(th("Name") + th("Property tax,<br>whole district", "n") + th("Total budget,<br>whole district", "n") + th("Share of its taxable<br>value in this county", "n") + th("Filing"),
@@ -445,7 +468,7 @@
     p.history.forEach((h) => ["Property tax requested", p.twoRates ? "Taxable value in the state's data (not comparable from year to year)" : "Taxable value", p.kind === "sid" ? "Bonds and warrants owed, with interest listed" : "Bond debt with interest", "Total resources available", "Total budget with transfers"].forEach((l, i) => add("history", l, h[0], "budget", h[i + 1])));
     if (p.students) p.history.forEach((h) => add("history", "Students, including preschool (a count, not dollars)", h[0], "fall enrollment, reported to the state", h[6]));
     (p.counties || []).forEach((c) => add("taxable value by county", c.name, "2025-2026", "Department of Revenue, 2025 tax year", c.value));
-    if (!p.waiver && p.kind !== "school" && p.kind !== "district" && p.kind !== "sid" && p.kind !== "agency") {
+    if (!p.waiver && p.kind !== "school" && p.kind !== "district" && p.kind !== "sid" && p.kind !== "agency" && p.kind !== "fire") {
       lines("income", p.income);
       lines("spending by purpose, without transfers", p.purposes);
       lines("spending by type, without transfers", p.kinds);
@@ -475,9 +498,9 @@
 
   // ---------- one place ----------
   function render(p, mine) {
-    const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency";
-    const people = isAgency ? AGENCY[p.type].name : isSid ? `Sanitary and improvement district${p.nickname ? ` · ${esc(p.nickname)}` : ""}` : isDistrict ? "" : isSchool ? (p.learningCommunity ? "Education agency" : `School district · ${count(p.students.total)} students${p.students.preschool ? `, ${count(p.students.preschool)} of them in preschool` : ""}`) : `${count(p.population)} residents`;
-    const detail = isAgency ? agency(p) : isSid ? sid(p) : isDistrict ? district(p) : isSchool ? `${schoolIncome(p)}${schoolSpending(p)}
+    const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency", isFire = p.kind === "fire";
+    const people = isFire ? `Fire district${p.counties.length > 1 ? ` · Taxes property in ${counties(p.counties.length)}` : ""}` : isAgency ? AGENCY[p.type].name : isSid ? `Sanitary and improvement district${p.nickname ? ` · ${esc(p.nickname)}` : ""}` : isDistrict ? "" : isSchool ? (p.learningCommunity ? "Education agency" : `School district · ${count(p.students.total)} students${p.students.preschool ? `, ${count(p.students.preschool)} of them in preschool` : ""}`) : `${count(p.population)} residents`;
+    const detail = isFire ? fireDistrict(p) : isAgency ? agency(p) : isSid ? sid(p) : isDistrict ? district(p) : isSchool ? `${schoolIncome(p)}${schoolSpending(p)}
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
         <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}${p.learningCommunity ? "We compared its 2025–26 total budget with the filing, and it matches. The form has no place to report debt." : "We also compared the 2025–26 total budget and debt with the filing. Any corrections are listed below."} Earlier years come straight from the state auditor's data, and most have not been checked.</p>
         <p>Spending comes from the filing, and every fund adds up to its total. ${p.moneyIn ? "Income by source comes from the state, and every line adds up to the state's own totals." : "We haven't pulled its income details."} <a href="${esc(p.pdf)}">Open the filing</a> to see more. School budgets run from September through August.</p></section>${schoolComparison(p)}` : p.waiver ? "" : `
@@ -505,7 +528,7 @@
         <div class="chart" id="chart"></div><p class="note" id="chart-note"></p>${historyTable(p)}</section>` : ""}
       ${detail}
       ${isDistrict ? "" : `<section aria-labelledby="nb-h"><h2 id="nb-h">Governments that budget in ${esc(p.county)}</h2>
-        <p>These are the local governments the state lists under ${esc(p.county)} for 2025–26, then the natural resources, community college and educational service districts that tax property here. A tax bill includes only the ones that cover that address. School, fire and other districts are listed only in their home county, even if they reach into others. A few other districts that span counties, such as some hospital districts, aren't here.</p>
+        <p>These are the local governments the state lists under ${esc(p.county)} for 2025–26, then the natural resources, community college and educational service districts that tax property here. A tax bill includes only the ones that cover that address. Fire districts are listed in every county where they tax property. School and other districts are listed only in their home county, even if they reach into others. A few other districts that span counties, such as some hospital districts, aren't here.</p>
         <div id="neighbors"><p class="note">Loading…</p></div></section>`}
       ${sources(p)}`;
     el.hidden = false;
@@ -569,11 +592,12 @@
     else if (e.key === "Escape") { $("search").focus(); closeMatches(); }
   });
   $("county").addEventListener("change", () => {
-    const rank = (p) => ["county", "city", "school", "agency", "district", "sid"].indexOf(p.kind);
+    const rank = (p) => ["county", "city", "school", "agency", "district", "fire", "sid"].indexOf(p.kind);
     const all = index.filter((p) => p.county === $("county").value || (p.counties || []).includes($("county").value))
-      .sort((a, b) => rank(a) - rank(b) || byName(a, b)), sids = all.filter((p) => p.kind === "sid");
-    $("county-places").innerHTML = all.filter((p) => p.kind !== "sid").map((p) => `<li>${link(p)}</li>`).join("");
-    $("county-sids").innerHTML = sids.length ? `<details><summary>Sanitary and improvement districts (${sids.length})</summary><ul class="plain-list">${sids.map((p) => `<li>${link({ slug: p.slug, name: called(p) })}</li>`).join("")}</ul></details>` : "";
+      .sort((a, b) => rank(a) - rank(b) || byName(a, b)), few = ["fire", "sid"];
+    const group = (kind, title) => { const some = all.filter((p) => p.kind === kind); return some.length ? `<details><summary>${title} (${some.length})</summary><ul class="plain-list">${some.map((p) => `<li>${link({ slug: p.slug, name: called(p) })}</li>`).join("")}</ul></details>` : ""; };
+    $("county-places").innerHTML = all.filter((p) => !few.includes(p.kind)).map((p) => `<li>${link(p)}</li>`).join("");
+    $("county-more").innerHTML = group("fire", "Fire districts") + group("sid", "Sanitary and improvement districts");
   });
 
   getJSON("data/index.json").then((d) => {

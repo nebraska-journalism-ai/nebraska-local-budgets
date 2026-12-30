@@ -24,6 +24,7 @@ CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
 # Districts that cross county lines. Together, each type covers the whole state.
 DISTRICTS = {"Natural Resources Districts": "nrd", "Community Colleges": "college", "ESUs": "esu"}
 SID = "Sanitary Improvement Districts"
+FIRE = "Fire Districts"
 TYPE_ALIASES = {"Municipalities": CITY}
 # The five largest "Miscellaneous Districts," as the state lists them, with words people may search for
 MISC = "Miscellaneous Districts"
@@ -127,6 +128,11 @@ FIELDS = {
 # Names the state's data spells differently from the place itself
 DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward",
            "St Helena": "St. Helena", "St Paul": "St. Paul",
+           "ONeill Rural Fire District 3": "O'Neill Rural Fire District 3",
+           "St Edward Fire Protection District 3": "St. Edward Fire Protection District 3",
+           "St Paul Rural Fire District": "St. Paul Rural Fire District",
+           "Eastern Sarpy County Suburban Fire Protection Dist": "Eastern Sarpy County Suburban Fire Protection District",
+           "McCool Junction Area Rural Fire Protection Distric": "McCool Junction Area Rural Fire Protection District",
            "ONeill Public Schools": "O'Neill Public Schools",
            "St Edward Public Schools": "St. Edward Public Schools",
            "St Paul Public School": "St. Paul Public School",
@@ -146,6 +152,15 @@ PARTIAL_INTEREST = {"papio-missouri-river-natural-resources-district",
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
 NOTES = {
+    "brown-county-rural-fire-protection-district": ["The district's budget requests $376,745 in property tax, but the Department of Revenue lists only $291,424 as levied. Ask the district or county why."],
+    "diller-rural-fire-district": ["The district's budget requests $114,996 in property tax, but the Department of Revenue lists only $100,927 as levied. Ask the district or county why."],
+    "crawford-rural-fire-protection-district-4": ["The form's taxable value leaves out about $88 million in Sioux County, so the tax rate shown here is too high. Counting both counties, it would be about $0.047 per $100."],
+    "cairo-rural-fire-district-5": ["The form's taxable value leaves out about $32 million in Howard County, so the tax rate shown here is too high. Counting both counties, it would be about $0.024 per $100."],
+    "table-rock-fire-district": ["The form's taxable value includes $13.7 million for the village of Table Rock. The Department of Revenue doesn't count the village in this district, and lists a smaller tax: $28,648, not $31,047."],
+    "avoca-rural-fire-district": ["The 2024-25 form counts only Otoe County's taxable value and leaves out about $140 million in Cass County. So that year's taxable value is too low and its tax rate is too high."],
+    "bellwood-fire-district-5": ["The Department of Revenue lists a lower 2025 tax rate in Butler County ($0.031 per $100) than in Platte and Polk counties ($0.035). Ask the counties why."],
+    "campbell-rural-fire-district": ["The Department of Revenue lists a lower 2025 tax rate in Kearney County ($0.029 per $100) than in Franklin and Webster counties ($0.046). Ask the counties why."],
+    "eagle-alvo-rural-fire-district-9": ["The budget jumped to $5.3 million because it includes $5,050,000 for buildings or other property improvements. The form counts on $5,008,645 in other local income to pay for it. Ask the district about the project."],
     "blair": ["Past years' debt: the state recorded the same amount, $41,334,933.86, for 2022-23 and 2024-25, with $56.9 million in between. Both match the city's own cover pages, so the city may have carried an old figure forward. Ask before using it."],
     "springfield": ["The form lists $28,063,000 in sales tax for 2024-25, against $1.1 million the year before. That is what the page says. Ask the city before using it."],
     "loup-city-public-schools": ["The state's count of preschoolers went from 53 to 138 in 2025-26, a third of all students. We have not confirmed why. It lowers the 2025-26 per-student figures."],
@@ -323,11 +338,24 @@ def main() -> None:
             agencies[d["slug"]] = d
     if len(agencies) != len(AGENCIES):
         raise SystemExit(f"Expected {len(AGENCIES)} Omaha and Lincoln agencies, built {len(agencies)}")
+    filings = {r["subdivision_name"]: r for r in read(src / "validation/fire_filings_2025_check.csv")}
+    revenue = {r["auditor_name"]: r for r in read(src / "validation/revenue_comparison.csv")
+               if r["tax_year"] == "2025" and r["subdivision_type"] == FIRE}
+    fires = {}
+    for key in history:
+        if key[0] == FIRE and FY in history[key]:
+            d = build_fire(key, history[key], fixes[key], flags[key], reach[(FIRE, key[2])],
+                           filings[key[2]], revenue[key[2]])
+            if any(d["slug"] in group for group in (places, schools, districts, sids, agencies, fires)):
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            fires[d["slug"]] = d
+    if len(fires) != 410 or len(filings) != 410:
+        raise SystemExit(f"Expected 410 fire districts, built {len(fires)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if slug not in places and slug not in schools and slug not in districts and slug not in sids and slug not in agencies:
+        if not any(slug in group for group in (places, schools, districts, sids, agencies, fires)):
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
@@ -337,6 +365,8 @@ def main() -> None:
     places.update(districts)
     places.update(sids)
     places.update(agencies)
+    places.update(fires)
+    fire_named = {(d["county"], d["listedAs"]): d for d in fires.values()}
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -348,11 +378,19 @@ def main() -> None:
             {"name": r["subdivision_name"], "type": r["subdivision_type"],
              **({"name": AGENCIES[r["subdivision_name"]]["name"], "page": slugify(AGENCIES[r["subdivision_name"]]["name"])}
                 if r["subdivision_type"] == MISC and r["subdivision_name"] in AGENCIES else {}),
+             **({"name": fire_named[county, r["subdivision_name"]]["name"], "page": fire_named[county, r["subdivision_name"]]["slug"]}
+                if r["subdivision_type"] == FIRE else {}),
              "tax": whole(num(r["total_property_tax"])),
              "spending": whole(num(r["total_disbursements"])),
              "debt": whole(num(r["outstanding_debt_total"])),
              "status": r["filing_status"], "pdf": r["report_link"]}
             for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))] + [
+            # Fire districts based in another county that tax property here
+            {"name": d["name"], "type": FIRE, "page": d["slug"], "home": d["county"],
+             "tax": d["history"][-1][1], "spending": d["history"][-1][5], "debt": d["history"][-1][3],
+             "status": "reported", "pdf": d["pdf"]}
+            for d in sorted(fires.values(), key=lambda d: d["name"])
+            if d["county"] != county and any(c["name"] == county for c in d["counties"])] + [
             {"name": d["name"], "type": d["type"], "slug": d["slug"], "share": c["share"], "counties": len(d["counties"]),
              "tax": d["history"][-1][1], "spending": d["history"][-1][5], "pdf": d["pdf"]}
             for d in sorted(districts.values(), key=lambda d: (list(DISTRICTS.values()).index(d["type"]), d["name"]))
@@ -361,7 +399,8 @@ def main() -> None:
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
          "population": p.get("population", 0),
          **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
-         **({"also": p["also"]} if p["kind"] == "agency" else {}),
+         **({"also": p["also"]} if p["kind"] == "agency" or p["kind"] == "fire" and p["also"] else {}),
+         **({"counties": [c["name"] for c in p["counties"]]} if p["kind"] == "fire" and len(p["counties"]) > 1 else {}),
          **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
@@ -447,10 +486,7 @@ def build_district(key, history, fixes, flags, reach) -> dict:
     # Explained on the page: a 2023 law ended most of the colleges' property tax
     flags = [f for f in flags if not (kind == "Community Colleges" and f["rule"] == "unusual_implied_levy"
                                       and f["fiscal_year"] >= "2024-2025")]
-    total = sum(int(r["taxable_value_2025"]) for r in reach)
-    counties = [{"name": r["county_name"], "slug": slugify(r["county_name"]), "value": int(r["taxable_value_2025"]),
-                 "share": round(int(r["taxable_value_2025"]) / total, 5)}
-                for r in sorted(reach, key=lambda r: -int(r["taxable_value_2025"]))]
+    counties = taxed_counties(reach)
     if bool(counties) != bool(num(now["total_property_tax"])):
         raise SystemExit(f"{name}: property tax and county list do not agree")
     return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "district", "type": DISTRICTS[kind],
@@ -538,6 +574,51 @@ def school_money_in(rows, budget) -> dict:
                          "vehicles": whole(num(budget["motor_vehicle_taxes"])),
                          "official": whole(num(budget["official_state_aid_to_be_paid"])),
                          "calculated": whole(num(budget["official_state_aid_calculated"])), "page": budget["pdf_page"]}}
+
+
+def taxed_counties(reach) -> list:
+    """The counties a district taxes, largest share of its taxable value first."""
+    total = sum(int(r["taxable_value_2025"]) for r in reach)
+    return [{"name": r["county_name"], "slug": slugify(r["county_name"]), "value": int(r["taxable_value_2025"]),
+             "share": round(int(r["taxable_value_2025"]) / total, 5)}
+            for r in sorted(reach, key=lambda r: -int(r["taxable_value_2025"]))]
+
+
+def build_fire(key, history, fixes, flags, reach, filing, revenue) -> dict:
+    """A rural or suburban fire district: totals, history and the counties it taxes. The 2025-26
+    notes rely on validation/fire_filings_2025_check.csv in the data repo; recheck them each year."""
+    _, county, listed_as = key
+    name = DISPLAY.get(listed_as, listed_as)
+    slug, now, rows = slugify(name), history[FY], history_rows(history)
+    for r in rows:  # a year with no figures is not a $0 budget
+        if r[0] in history and history[r[0]]["filing_status"] == "no_data":
+            r[1:] = [None] * 5
+    notes = list(NOTES.get(slug, []))
+    owes = re.search(r"Reports \$0 bond debt but budgets (\$[\d,.]*\d) in ([a-z ]+)", filing["note"])
+    if owes and owes[2] == "bond payments":
+        notes.append(f"The district reports no bond debt, but its budget includes {owes[1]} in bond payments. The $0 debt figure may leave something out. Ask the district before using it.")
+    elif owes:
+        notes.append(f"The district reports no bond debt, but its budget includes {owes[1]} in {owes[2]}. The form doesn't say how much it owes. Ask the district.")
+    if filing["valuation_agrees"] == "blank on form":
+        notes.append("The cover of the budget form leaves taxable value blank. The figure here comes from the state's data and closely agrees with Department of Revenue records.")
+    if rows[0][0] > "2000-2001":
+        notes.append(f"The state's data lists this district under this name starting in {short_year(rows[0][0])}. It may have budgeted under another name before that.")
+    zero = [b[0] for a, b, c in zip(rows, rows[1:], rows[2:]) if a[3] and b[3] == 0 and c[3]]
+    if zero:
+        when = " and ".join(filter(None, (", ".join(map(short_year, zero[:-1])), short_year(zero[-1]))))
+        notes.append(f"Debt is $0 in {when}, between years with debt. We haven't checked {'that year against the filing' if len(zero) == 1 else 'those years against the filings'}.")
+    counties = taxed_counties(reach)
+    if county not in [c["name"] for c in counties]:
+        raise SystemExit(f"{name}: home county is not one it taxes")
+    debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
+    if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
+        debt["partialInterest"] = True
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "fire", "county": county,
+            "countySlug": slugify(county), "counties": counties, "pdf": now["report_link"], "history": rows,
+            # Two districts have a different name in the Department of Revenue's list
+            "also": revenue["revenue_name"].split(" / ")[-1].title() + " fire" if revenue["matched_on"] == "valuation" else "",
+            **({"valueBlank": True} if filing["valuation_agrees"] == "blank on form" else {}),
+            "agrees": revenue["finding"] == "agrees", "debt": debt, "notes": notes, **fixes_and_flags(fixes, flags)}
 
 
 def build_sid(key, history, fixes, flags, nickname, gaps) -> dict:
