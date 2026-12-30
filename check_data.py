@@ -27,7 +27,7 @@ for f in (DATA / "places").glob("*.json"):
 kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": "city",
          "School Districts": "school", "Natural Resources Districts": "district",
          "Community Colleges": "district", "ESUs": "district",
-         "Sanitary Improvement Districts": "sid"}
+         "Sanitary Improvement Districts": "sid", "Miscellaneous Districts": "agency"}
 # School taxes the state's data gets wrong, which the app must leave out
 withheld = {(r["county_name"], r["subdivision_name"], r["fiscal_year"])
             for r in rows("validation/flags.csv") if r["rule"] == "common_levy_missing"}
@@ -99,7 +99,7 @@ for name in ("city_detail", "county_detail"):
 
 # 3. Rows shown must add to the total shown
 for p in places.values():
-    if p.get("waiver") or p["kind"] in ("school", "district", "sid"):
+    if p.get("waiver") or p["kind"] in ("school", "district", "sid", "agency"):
         continue
     for n in range(3):
         for part, total in (("income", "incomeTotal"), ("kinds", "spending"), ("purposes", "spending")):
@@ -307,6 +307,28 @@ for r in filings:
     checked += 1
     if bool(p["nickname"]) != (p["name"] in names) or not names.get(p["name"], "").startswith(p["nickname"]):
         bad.append(f"{p['name']}: wrong subdivision name")
+# 9. Five Omaha and Lincoln agencies, against what the filings say
+agencies = {p["listedAs"]: p for p in places.values() if p["kind"] == "agency"}
+filings = {r["subdivision_name"]: r for r in rows("validation/agency_filings_2025_check.csv")}
+if len(agencies) != 5 or set(filings) != set(agencies):
+    bad.append(f"{len(agencies)} agency pages and {len(filings)} agency filings")
+values = {r["subdivision_name"]: float(r["valuation"]) for r in rows("nebraska_budgets_checked.csv")
+          if r["fiscal_year"] == "2025-2026" and r["subdivision_type"] in ("Counties", "Cities and Villages", "Municipalities") and r["valuation"]}
+for name, p in agencies.items():
+    r = filings[name]
+    for i, f in enumerate(("property_tax", "valuation", "debt", "resources", "budget"), 1):
+        same(f"{p['name']} filing {f}", p["history"][-1][i], r[f + "_filing"])
+    same(f"{p['name']} debt parts", p["debt"]["principal"] + p["debt"]["interest"], r["debt_filing"])
+    same(f"{p['name']} debt total", p["debt"]["total"], r["debt_filing"])
+    # The pages say which property each one taxes; the taxable values must agree
+    same(f"{p['name']} area taxed", values["Omaha" if p["type"] == "transit" else p["county"]], r["valuation_filing"])
+    if p.get("twoRates"):
+        same(f"{p['name']} county value", p["twoRates"]["county"]["value"], values[p["county"]])
+        same(f"{p['name']} city value", p["twoRates"]["city"]["value"], values["Lincoln"])
+        same(f"{p['name']} two taxes", p["twoRates"]["county"]["tax"] + p["twoRates"]["city"]["tax"], r["property_tax_filing"])
+    there = [x for x in json.loads((DATA / "counties" / f"{p['countySlug']}.json").read_text(encoding="utf-8")) if x.get("page") == p["slug"]]
+    if len(there) != 1 or there[0]["tax"] != p["history"][-1][1]:
+        bad.append(f"{p['name']}: missing or wrong on its county's list")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

@@ -22,6 +22,8 @@ For each of 47 districts that cross county lines (23 natural resources districts
 
 For each of 370 sanitary and improvement districts (SIDs): property tax, tax rate, total budget, bonds and warrants owed, and history since 2000-01. All 2025-26 figures were compared with the filings, and seven districts were corrected. Seven others filed waivers and have no 2025-26 figures. Sarpy County pages can be found by subdivision name. There are no income or spending details yet.
 
+For five Omaha and Lincoln agencies (Omaha's transit authority, the Omaha-Douglas and Lincoln-Lancaster public building commissions, and Lancaster County's railroad safety district and jail agency): property tax, tax rate, total budget, debt, history and what each one does. Their 2025-26 figures were compared with the filings, and one was corrected. The jail agency has two tax rates, so its page shows both and leaves out past rates and taxable values.
+
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 
 ## How it works

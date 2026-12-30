@@ -4,7 +4,8 @@
     python3 build_data.py ../CityBudgets
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
-village, county, school district, multi-county district and sanitary and improvement district) and data/counties/<slug>.json
+village, county, school district, multi-county district, sanitary and improvement district and
+Omaha or Lincoln agency) and data/counties/<slug>.json
 (every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
@@ -24,6 +25,23 @@ CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
 DISTRICTS = {"Natural Resources Districts": "nrd", "Community Colleges": "college", "ESUs": "esu"}
 SID = "Sanitary Improvement Districts"
 TYPE_ALIASES = {"Municipalities": CITY}
+# The five largest "Miscellaneous Districts," as the state lists them, with words people may search for
+MISC = "Miscellaneous Districts"
+AGENCIES = {
+    "Regional Metropolitan Transit Authority of Omaha": {
+        "name": "Regional Metropolitan Transit Authority of Omaha", "type": "transit", "also": "Metro bus, ORBT, Omaha Transit Authority",
+        "badValue": ["2006-2007"]},  # the state's taxable value that year looks like it lost a digit
+    "Omaha Douglas Public Building Commission": {
+        "name": "Omaha-Douglas Public Building Commission", "type": "building", "also": "Omaha Douglas County Public Building Commission"},
+    "Lincoln Lancaster Public Building Commission": {
+        "name": "Lincoln-Lancaster Public Building Commission", "type": "building", "also": "Lincoln Lancaster County Public Building Commission"},
+    "Lancaster County Railroad Transportation Safety Di": {
+        "name": "Lancaster County Railroad Transportation Safety District", "type": "railroad", "also": "RTSD, Lincoln railroad crossings"},
+    # It taxes two areas at different rates, so one tax rate would be wrong. From page 13 of the 2025-26 filing.
+    "Lancaster County Correctional Facility Joint Publi": {
+        "name": "Lancaster County Correctional Facility Joint Public Agency", "type": "jail", "also": "Jail agency, Lincoln",
+        "twoRates": {"page": 13, "county": {"tax": 2000000, "value": 47129281782}, "city": {"tax": 2430000, "value": 38482346192}}},
+}
 PEERS = 10
 
 INCOME = {
@@ -147,6 +165,10 @@ NOTES = {
     "sarpy-county-sid-191": ["Sarpy County's SID lookup cites a Papillion ordinance, #2082, beside this district's name. The lookup says the same ordinance annexed SID 232. Ask the city or county whether this district is being annexed too."],
     "cass-county-sid-9": ["Part of this district is in Saunders County. The figures here cover all of it."],
     "saunders-county-sid-3": ["Part of this district is in Cass County. The figures here cover all of it."],
+    "regional-metropolitan-transit-authority-of-omaha": ["Metro budgets by calendar year. Its 2026 budget appears here as 2025-26."],
+    "omaha-douglas-public-building-commission": ["Past years' debt: the forms for 2021-22 and 2022-23 list the same amount, $220,992,847, so one of them may be out of date. The 2014-15 form lists $4,419,405, between years of $38.9 million and $47.6 million, so it may show one year of payments and not the total owed. The state's data matches all three forms. Ask the commission before using them."],
+    "lincoln-lancaster-public-building-commission": ["Past years' debt: the 2021-22 form lists $3,659,224, between years of $35.1 million and $27.8 million. That is the same amount as its property tax for bonds that year, so it looks like one year of payments and not the total owed. The $2.5 million for 2000-01 may be the same mistake, but that form isn't online."],
+    "lancaster-county-correctional-facility-joint-public-agency": ["Past years' debt: the $99.9 million for 2018-19 is on the agency's form, but debt was $42.5 million a year later. The agency's budget officer said debt would fall to about that amount once the first bond was paid off, according to minutes in the 2018-19 filing. So that year appears to count both old and new bonds."],
     "educational-service-unit-coordinating-council": ["This council coordinates the work of the state's 17 educational service units. It doesn't collect property tax."],
     "auburn": ["The city raised Water spending by $220,000 but left the old reserve on its utility page, so that page does not add up."],
     "smithfield": ["Balances do not carry from one year to the next on the village's own form."],
@@ -292,11 +314,20 @@ def main() -> None:
             sids[d["slug"]] = d
     if len(sids) != 370 or sum(bool(d["nickname"]) for d in sids.values()) != len(nicknames):
         raise SystemExit(f"Expected 370 sanitary and improvement districts, built {len(sids)}")
+    agencies = {}
+    for key in history:
+        if key[0] == MISC and key[2] in AGENCIES and FY in history[key]:
+            d = build_agency(key, history[key], fixes[key], flags[key])
+            if any(d["slug"] in group for group in (places, schools, districts, sids, agencies)):
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            agencies[d["slug"]] = d
+    if len(agencies) != len(AGENCIES):
+        raise SystemExit(f"Expected {len(AGENCIES)} Omaha and Lincoln agencies, built {len(agencies)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if slug not in places and slug not in schools and slug not in districts and slug not in sids:
+        if slug not in places and slug not in schools and slug not in districts and slug not in sids and slug not in agencies:
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
@@ -305,6 +336,7 @@ def main() -> None:
     places.update(schools)
     places.update(districts)
     places.update(sids)
+    places.update(agencies)
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -314,6 +346,8 @@ def main() -> None:
     for county, rows in in_county.items():
         write(out / "counties" / f"{slugify(county)}.json", [
             {"name": r["subdivision_name"], "type": r["subdivision_type"],
+             **({"name": AGENCIES[r["subdivision_name"]]["name"], "page": slugify(AGENCIES[r["subdivision_name"]]["name"])}
+                if r["subdivision_type"] == MISC and r["subdivision_name"] in AGENCIES else {}),
              "tax": whole(num(r["total_property_tax"])),
              "spending": whole(num(r["total_disbursements"])),
              "debt": whole(num(r["outstanding_debt_total"])),
@@ -327,6 +361,7 @@ def main() -> None:
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
          "population": p.get("population", 0),
          **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
+         **({"also": p["also"]} if p["kind"] == "agency" else {}),
          **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
@@ -540,6 +575,23 @@ def build_sid(key, history, fixes, flags, nickname, gaps) -> dict:
                 "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
                          "interest": whole(num(now["outstanding_debt_interest"])),
                          "total": whole(num(now["outstanding_debt_total"]))}})}
+
+
+def build_agency(key, history, fixes, flags) -> dict:
+    """One of five Omaha and Lincoln agencies: totals and history. The notes rely on
+    validation/agency_filings_2025_check.csv in the data repo; recheck them each year."""
+    _, county, listed_as = key
+    about, now = AGENCIES[listed_as], history[FY]
+    if "twoRates" in about:  # its taxable value changes meaning from year to year; the page says so
+        if abs(sum(about["twoRates"][k]["tax"] for k in ("county", "city")) - num(now["total_property_tax"])) > 1:
+            raise SystemExit(f"{about['name']}: the two parts of its tax no longer add up; read the new filing")
+        flags = [f for f in flags if "valuation" not in f["field"]]
+    return {"slug": slugify(about["name"]), "listedAs": listed_as, "kind": "agency", "county": county,
+            "countySlug": slugify(county), **about, "pdf": now["report_link"], "history": history_rows(history),
+            "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
+                     "interest": whole(num(now["outstanding_debt_interest"])),
+                     "total": whole(num(now["outstanding_debt_total"]))},
+            "notes": list(NOTES.get(slugify(about["name"]), [])), **fixes_and_flags(fixes, flags)}
 
 
 def waiver_place(slug, name, county, pop, history, link) -> dict:

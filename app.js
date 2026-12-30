@@ -70,7 +70,7 @@
   const MEASURES = {
     tax: { label: "Property tax", get: (h) => h[1] || null, flags: ["Property tax", "Property tax against taxable value"], tip: words, axis: short, end: short,
       note: "The amount requested each year, not adjusted for inflation." },
-    rate: { label: "Tax rate", get: (h) => (h[1] && h[2] ? (h[1] / h[2]) * 100 : null), flags: ["Property tax against taxable value", "Taxable value", "Property tax"], tip: (v) => `${rate(v)} per $100`, axis: (v) => `$${v.toFixed(2)}`, end: rate,
+    rate: { label: "Tax rate", get: (h, p) => (h[1] && h[2] && !(p.badValue || []).includes(h[0]) ? (h[1] / h[2]) * 100 : null), flags: ["Property tax against taxable value", "Taxable value", "Property tax"], tip: (v) => `${rate(v)} per $100`, axis: (v, step) => `$${v.toFixed([2, 3].find((d) => Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-6) || 4)}`, end: rate,
       note: "Property tax divided by taxable value: what an owner pays per $100 of taxable value." },
     value: { label: "Taxable value", get: (h) => h[2] || null, flags: ["Taxable value"], tip: words, axis: short, end: short,
       note: "The value of all taxable property, not adjusted for inflation." },
@@ -89,7 +89,7 @@
   }
   function drawChart(p, key) {
     const el = $("chart"), m = MEASURES[key];
-    const all = p.history.map((h) => ({ y: h[0], v: m.get(h), flag: p.flags.some((f) => f.year === h[0] && m.flags.includes(f.field)) }));
+    const all = p.history.map((h) => ({ y: h[0], v: m.get(h, p), flag: p.flags.some((f) => f.year === h[0] && m.flags.includes(f.field)) }));
     // School charts start at the first year with a figure; the state has no school values before 2009-10
     const start = p.kind === "school" ? Math.max(0, all.findIndex((d) => d.v != null)) : 0, pts = all.slice(start);
     const hides = (key === "tax" || key === "rate") && p.withheld && p.withheld.length;
@@ -99,7 +99,8 @@
         key === "students" && start ? ` Starts when the state began counting this district separately under its current ID.${REASONS[p.slug] ? ` ${REASONS[p.slug]}` : ""}` :
         start && !hides ? ` Starts with the first year in the state's data.` : "") +
       (hides ? ` ${fy(p.withheld[0])} through ${fy(p.withheld[p.withheld.length - 1])} are left out because the state's figures are incomplete.` : "") +
-      (pts.some((d) => d.v == null && !(hides && p.withheld.includes(d.y))) ? " Gaps are years with zero or nothing in the state's data." : "") +
+      (key === "rate" && p.badValue ? ` ${fy(p.badValue[0])} is left out because the state's taxable value for that year looks wrong.` : "") +
+      (pts.some((d) => d.v == null && !(hides && p.withheld.includes(d.y)) && !(key === "rate" && (p.badValue || []).includes(d.y))) ? " Gaps are years with zero or nothing in the state's data." : "") +
       (pts.some((d) => d.flag && d.v != null) ? " Hollow circles are figures our checks found unusual." : "");
     if (!top) { el.innerHTML = `<p class="note">${key === "debt" ? "No debt reported in any year." : "Nothing reported in any year."}</p>`; return; }
 
@@ -109,7 +110,7 @@
     let grid = "", text = "", path = "", dots = "", pen = false;
     for (let v = 0; v <= max * 1.001; v += step) {
       grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "" : "zero"}"/>`;
-      text += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v ? m.axis(v) : m.zero || "$0"}</text>`;
+      text += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v ? m.axis(v, step) : m.zero || "$0"}</text>`;
     }
     const every = W < 560 ? 8 : 5;
     pts.forEach((d, i) => {
@@ -173,7 +174,7 @@
 
   // ---------- sections ----------
   function tiles(p) {
-    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2] || [], out = [], isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid";
+    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2] || [], out = [], isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency";
     if (isSid && !p.waiver && !now[1]) out.push(["$0", "Property tax", "It requested no property tax this year."]);
     if (now[0] === "2025-2026" && now[1] && !p.stateMissing) {
       let change = "";
@@ -181,13 +182,16 @@
         const pct = ((now[1] - before[1]) / before[1]) * 100;
         change = Math.abs(pct) < 0.05 ? " About the same as the year before." : ` ${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(1)}% from the year before.`;
       }
-      out.push([words(now[1]), "Property tax", `${isDistrict || isSid ? "" : isSchool ? (p.students ? `${full(now[1] / p.students.total)} per student.` : "") : `${full(now[1] / p.population)} per resident.`}${change}`.trim()]);
-      if (now[2]) {
-        const r = MEASURES.rate.get(now);
-        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${isSid ? "SID" : isDistrict ? DISTRICT[p.type].short : isSchool ? (p.learningCommunity ? "Learning Community" : "school district") : p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
+      out.push([words(now[1]), "Property tax", `${isDistrict || isSid || isAgency ? "" : isSchool ? (p.students ? `${full(now[1] / p.students.total)} per student.` : "") : `${full(now[1] / p.population)} per resident.`}${change}`.trim()]);
+      if (p.twoRates) {
+        const [a, b] = twoRates(p);
+        out.push([rate(a + b), "Tax rate per $100 in Lincoln", `${rate(a)} in the rest of the county. About ${full((a + b) * 2500)} a year in Lincoln, or ${full(a * 2500)} elsewhere, on $250,000 of taxable value.`]);
+      } else if (now[2]) {
+        const r = MEASURES.rate.get(now, p);
+        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${isSid ? "SID" : isAgency ? AGENCY[p.type].short : isDistrict ? DISTRICT[p.type].short : isSchool ? (p.learningCommunity ? "Learning Community" : "school district") : p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
       }
     }
-    if (isSchool || isDistrict || isSid) {
+    if (isSchool || isDistrict || isSid || isAgency) {
       if (now[5]) out.push([words(now[5]), "Total budget", "The most it can spend, including transfers between its own funds."]);
     } else if (!p.waiver && p.spending[2] != null) {
       const past = p.spending[0] == null ? "" : ` It spent ${words(p.spending[0])} in ${fy(p.years[0].y)}.`;
@@ -198,7 +202,7 @@
         : ["$0", "Bonds and warrants owed", "No debt reported on the budget form."]);
     } else if (p.debt) {
       out.push(p.debt.total ? [words(p.debt.total), "Bond debt", `${words(p.debt.principal || 0)} still owed plus ${words(p.debt.interest || 0)} in ${p.debt.partialInterest ? "interest listed on the form" : "future interest"}.`]
-        : ["$0", "Bond debt", isDistrict ? "No bond debt reported on the budget form." : "No bonds reported on the budget form."]);
+        : ["$0", "Bond debt", isDistrict || isAgency ? "No bond debt reported on the budget form." : "No bonds reported on the budget form."]);
     }
     return `<div class="stats">${out.map(([n, l, d]) => `<div class="stat"><div class="num">${n}</div><div class="label"><strong>${l}</strong>${d}</div></div>`).join("")}</div>`;
   }
@@ -240,12 +244,35 @@
         <p>${p.waiver ? "" : "We compared 2025–26 property tax, taxable value, total budget and debt with the filing. Claude, an AI model, and software did the reading; no person has checked it. Any corrections are listed below. "}${p.history.length > 1 ? `Figures from ${p.waiver ? "past" : "earlier"} years come from the state auditor's data, and most have not been checked.` : p.waiver ? "The state's data has no budget figures for this district in any year." : ""}</p>
         <p>We haven't pulled income or spending details for SIDs. <a href="${esc(p.pdf)}">Open the filing</a> to see ${p.waiver ? "the waiver" : "them"}.</p></section>`;
   }
+  // ---------- five Omaha and Lincoln agencies ----------
+  const twoRates = (p) => [p.twoRates.county, p.twoRates.city].map((x) => (x.tax / x.value) * 100);
+  const AGENCY = {
+    transit: { name: "Transit authority, known as Metro", short: "transit authority",
+      text: (p) => { const then = p.history.find((h) => h[0] === "2021-2022"), now = p.history[p.history.length - 1]; return `<p>Metro runs Omaha's public buses, including the ORBT rapid transit line. Its property tax falls on property inside Omaha, not all of Douglas County: the taxable value on its form is the same as the city's.</p>
+        <p><strong>Its tax rate is at the legal limit.</strong> Metro requested ${words(now[1])} in the budget listed as 2025–26, up from ${words(then[1])} in the one listed as 2021–22. By our calculation, the rate went from ${rate(MEASURES.rate.get(then, p))} to ${rate(MEASURES.rate.get(now, p))} per $100 of taxable value. ${law("18-822", "State law")} caps it at 10 cents.</p>`; } },
+    building: { name: "Public building commission", short: "commission",
+      text: (p) => { const city = p.county === "Douglas County" ? "Omaha" : "Lincoln"; return `<p>${law("13-1303", "Public building commissions")} build and run buildings that a city and county use together. This one serves ${city} and ${esc(p.county)}. Two of its five members are county board members and two are city council members. Those four choose the fifth.</p>
+        <p>Its property tax falls on all taxable property in ${esc(p.county)}, inside and outside ${city}. ${law("13-1304", "State law")} caps the rate at 1.7 cents per $100 of taxable value.${MEASURES.rate.get(p.history[p.history.length - 1], p) > 0.016999 ? ` <strong>The commission's 2025–26 request is at that limit,</strong> by our calculation.` : ""}</p>`; } },
+    railroad: { name: "Railroad transportation safety district", short: "safety district",
+      text: () => `<p>${law("74-1302", "Railroad transportation safety districts")} work to make railroad crossings safer, by building bridges over the tracks or moving the tracks, for example. This one taxes all taxable property in Lancaster County. ${law("74-1306", "State law")} caps the rate at 2.6 cents per $100 of taxable value.</p>
+        <p><strong>Its budget is far more than it has been spending.</strong> The 2025–26 budget has $55.2 million for construction, but the form lists total spending of $630,565 in 2023–24 and $694,334 in 2024–25. The district started 2025–26 with $46.1 million on hand. Minutes in the filing discuss a project at 33rd Street and Cornhusker Highway in Lincoln. Ask the district how much of the money is for that, and when it will be spent.</p>` },
+    jail: { name: "Joint public agency", short: "agency",
+      text: (p) => { const [a, b] = twoRates(p); return `<p>This is a ${law("13-2504", "joint public agency")}, created by agreement between governments, that pays off the bonds for the Lancaster County jail. Its whole 2025–26 budget is bond payments.</p>
+        <p><strong>It has two tax rates.</strong> ${full(p.twoRates.county.tax)} of its property tax comes from the whole county, at $${a.toFixed(6)} per $100 of taxable value. Another ${full(p.twoRates.city.tax)} comes from property in Lincoln only, at $${b.toFixed(6)}. Lincoln owners pay both, about $${(a + b).toFixed(4)} in all. (<a href="${esc(p.pdf)}#page=${p.twoRates.page}">Filing page ${p.twoRates.page}</a>)</p>
+        <p>We don't show past tax rates or taxable values. The state's figure is sometimes the county's value alone and sometimes appears to count Lincoln twice, so the years can't be compared.</p>`; } },
+  };
+  function agency(p) {
+    return `<section aria-labelledby="do-h"><h2 id="do-h">What it does</h2>${AGENCY[p.type].text(p)}</section>
+      <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
+        <p>We compared 2025–26 property tax, taxable value, total budget, resources and debt with the filing. Claude, an AI model, did the reading; no person has checked it. ${p.corrections.some((c) => c.year === "2025-2026") ? "We corrected what didn't match, as listed below. " : "They all match. "}Property tax and taxable value also closely agree with Nebraska Department of Revenue records. Figures from earlier years come from the state auditor's data, and most have not been checked.${p.corrections.some((c) => c.year !== "2025-2026") ? " We corrected the ones listed below." : ""}</p>
+        <p>We haven't pulled full income or spending details for this agency. <a href="${esc(p.pdf)}">Open the filing</a> to see them.</p></section>`;
+  }
   const share = (v) => (v > 0 && v < 0.001 ? "Under 0.1%" : `${(v * 100).toFixed(1)}%`);
 
   function warnings(p) {
     const list = p.notes.slice();
     if (p.students && p.students.total < 150) list.push(`With ${p.students.total} students, a small change can swing the per-student figures. Compare with care.`);
-    if (p.kind !== "school" && p.kind !== "sid" && p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
+    if (p.kind !== "school" && p.kind !== "sid" && p.kind !== "agency" && p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
     return list.length ? `<div class="warn">${list.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : "";
   }
 
@@ -304,9 +331,10 @@
       p.utilities.map((u) => `<tr><th scope="row">${esc(u.label)}</th>${keys.map((k) => `<td class="n">${both(u[k])}</td>`).join("")}</tr>`).join(""))}`;
   }
   function historyTable(p) {
-    const head = th("Budget year") + ["Property tax", "Taxable value", "Rate per $100", "Total budget,<br>with transfers", p.kind === "sid" ? "Bonds and<br>warrants owed" : "Bond debt,<br>with interest"].concat(p.students ? ["Students"] : []).map((l) => th(l, "n")).join("");
-    const body = p.history.slice().reverse().map((h) => `<tr><th scope="row">${fy(h[0])}</th><td class="n">${full(h[1])}</td><td class="n">${full(h[2])}</td><td class="n">${rate(MEASURES.rate.get(h))}</td><td class="n">${full(h[5])}</td><td class="n">${full(h[3])}</td>${p.students ? `<td class="n">${h[6] == null ? "–" : count(h[6])}</td>` : ""}</tr>`).join("");
-    return `<details><summary>Every year in a table</summary>${table(head, body)}</details>`;
+    const hide = (cells) => (p.twoRates ? "" : cells);
+    const head = th("Budget year") + ["Property tax", ...(p.twoRates ? [] : ["Taxable value", "Rate per $100"]), "Total budget,<br>with transfers", p.kind === "sid" ? "Bonds and<br>warrants owed" : "Bond debt,<br>with interest"].concat(p.students ? ["Students"] : []).map((l) => th(l, "n")).join("");
+    const body = p.history.slice().reverse().map((h) => `<tr><th scope="row">${fy(h[0])}</th><td class="n">${full(h[1])}</td>${hide(`<td class="n">${full(h[2])}</td><td class="n">${rate(MEASURES.rate.get(h, p))}</td>`)}<td class="n">${full(h[5])}</td><td class="n">${full(h[3])}</td>${p.students ? `<td class="n">${h[6] == null ? "–" : count(h[6])}</td>` : ""}</tr>`).join("");
+    return `<details><summary>Every year in a table</summary>${table(head, body)}${p.badValue ? `<p class="note">The ${fy(p.badValue[0])} taxable value looks wrong in the state's data. It may be missing a digit, so we didn't calculate a rate.</p>` : ""}</details>`;
   }
   function sources(p) {
     const said = (v) => (v === "" ? "nothing" : full(Number(v)));
@@ -334,7 +362,7 @@
     $("neighbors").innerHTML = Object.keys(groups).sort((a, b) => place(a) - place(b) || a.localeCompare(b)).map((t) => {
       const kind = { Counties: "county", "Cities and Villages": "city", "School Districts": "school", "Sanitary Improvement Districts": "sid" }[t];
       const body = groups[t].sort((a, b) => (b.tax || 0) - (a.tax || 0) || byName(a, b)).map((r) => {
-        const slug = kind && known[`${kind}|${p.county}|${flat(r.name)}`];
+        const slug = r.page || (kind && known[`${kind}|${p.county}|${flat(r.name)}`]);
         const amount = (v) => (r.status === "no_data" ? "–" : both(v));
         return `<tr><th scope="row">${slug && slug !== p.slug ? link({ slug, name: called(index.find((q) => q.slug === slug)) }) : esc(r.name)}</th><td class="n">${amount(r.tax)}</td><td class="n">${amount(r.spending)}</td><td>${r.pdf ? `<a href="${esc(r.pdf)}" aria-label="${esc(r.name)} filing, PDF">PDF</a>` : "–"}</td></tr>`;
       }).join("");
@@ -414,10 +442,10 @@
     const out = [["place", "county", "section", "item", "budget_year", "basis", "amount"]];
     const add = (section, item, year, basis, v) => { if (v != null) out.push([p.name, p.county, section, item, year, basis, v]); };
     const lines = (section, rows) => (rows || []).forEach((r) => r.v.forEach((v, i) => add(section, r.label, p.years[i].y, BASIS[p.years[i].col], v)));
-    p.history.forEach((h) => ["Property tax requested", "Taxable value", p.kind === "sid" ? "Bonds and warrants owed, with interest listed" : "Bond debt with interest", "Total resources available", "Total budget with transfers"].forEach((l, i) => add("history", l, h[0], "budget", h[i + 1])));
+    p.history.forEach((h) => ["Property tax requested", p.twoRates ? "Taxable value in the state's data (not comparable from year to year)" : "Taxable value", p.kind === "sid" ? "Bonds and warrants owed, with interest listed" : "Bond debt with interest", "Total resources available", "Total budget with transfers"].forEach((l, i) => add("history", l, h[0], "budget", h[i + 1])));
     if (p.students) p.history.forEach((h) => add("history", "Students, including preschool (a count, not dollars)", h[0], "fall enrollment, reported to the state", h[6]));
     (p.counties || []).forEach((c) => add("taxable value by county", c.name, "2025-2026", "Department of Revenue, 2025 tax year", c.value));
-    if (!p.waiver && p.kind !== "school" && p.kind !== "district" && p.kind !== "sid") {
+    if (!p.waiver && p.kind !== "school" && p.kind !== "district" && p.kind !== "sid" && p.kind !== "agency") {
       lines("income", p.income);
       lines("spending by purpose, without transfers", p.purposes);
       lines("spending by type, without transfers", p.kinds);
@@ -447,9 +475,9 @@
 
   // ---------- one place ----------
   function render(p, mine) {
-    const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid";
-    const people = isSid ? `Sanitary and improvement district${p.nickname ? ` · ${esc(p.nickname)}` : ""}` : isDistrict ? "" : isSchool ? (p.learningCommunity ? "Education agency" : `School district · ${count(p.students.total)} students${p.students.preschool ? `, ${count(p.students.preschool)} of them in preschool` : ""}`) : `${count(p.population)} residents`;
-    const detail = isSid ? sid(p) : isDistrict ? district(p) : isSchool ? `${schoolIncome(p)}${schoolSpending(p)}
+    const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school", isDistrict = p.kind === "district", isSid = p.kind === "sid", isAgency = p.kind === "agency";
+    const people = isAgency ? AGENCY[p.type].name : isSid ? `Sanitary and improvement district${p.nickname ? ` · ${esc(p.nickname)}` : ""}` : isDistrict ? "" : isSchool ? (p.learningCommunity ? "Education agency" : `School district · ${count(p.students.total)} students${p.students.preschool ? `, ${count(p.students.preschool)} of them in preschool` : ""}`) : `${count(p.population)} residents`;
+    const detail = isAgency ? agency(p) : isSid ? sid(p) : isDistrict ? district(p) : isSchool ? `${schoolIncome(p)}${schoolSpending(p)}
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
         <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}${p.learningCommunity ? "We compared its 2025–26 total budget with the filing, and it matches. The form has no place to report debt." : "We also compared the 2025–26 total budget and debt with the filing. Any corrections are listed below."} Earlier years come straight from the state auditor's data, and most have not been checked.</p>
         <p>Spending comes from the filing, and every fund adds up to its total. ${p.moneyIn ? "Income by source comes from the state, and every line adds up to the state's own totals." : "We haven't pulled its income details."} <a href="${esc(p.pdf)}">Open the filing</a> to see more. School budgets run from September through August.</p></section>${schoolComparison(p)}` : p.waiver ? "" : `
@@ -473,7 +501,7 @@
       <p class="where">${isDistrict ? `${DISTRICT[p.type].name}${p.counties.length ? ` · Taxes property in ${counties(p.counties.length)}` : " council · Collects no property tax"}` : isCounty ? people : `${people} · ${link({ slug: p.countySlug, name: p.county })}`}</p>
       ${tiles(p)}${warnings(p)}
       ${any ? `<section aria-labelledby="hist-h"><h2 id="hist-h">Since ${fy(p.history[0][0])}</h2>
-        <div class="range" role="group" aria-label="What to chart">${Object.entries(MEASURES).filter(([k]) => k !== "students" || p.students).map(([k, m]) => `<button type="button" data-measure="${k}">${m.label}</button>`).join("")}</div>
+        <div class="range" role="group" aria-label="What to chart">${Object.entries(MEASURES).filter(([k]) => (k !== "students" || p.students) && !(p.twoRates && (k === "rate" || k === "value"))).map(([k, m]) => `<button type="button" data-measure="${k}">${m.label}</button>`).join("")}</div>
         <div class="chart" id="chart"></div><p class="note" id="chart-note"></p>${historyTable(p)}</section>` : ""}
       ${detail}
       ${isDistrict ? "" : `<section aria-labelledby="nb-h"><h2 id="nb-h">Governments that budget in ${esc(p.county)}</h2>
@@ -541,7 +569,7 @@
     else if (e.key === "Escape") { $("search").focus(); closeMatches(); }
   });
   $("county").addEventListener("change", () => {
-    const rank = (p) => ["county", "city", "school", "district", "sid"].indexOf(p.kind);
+    const rank = (p) => ["county", "city", "school", "agency", "district", "sid"].indexOf(p.kind);
     const all = index.filter((p) => p.county === $("county").value || (p.counties || []).includes($("county").value))
       .sort((a, b) => rank(a) - rank(b) || byName(a, b)), sids = all.filter((p) => p.kind === "sid");
     $("county-places").innerHTML = all.filter((p) => p.kind !== "sid").map((p) => `<li>${link(p)}</li>`).join("");
