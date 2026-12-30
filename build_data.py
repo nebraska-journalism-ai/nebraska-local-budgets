@@ -98,6 +98,7 @@ RULES = {
     "parts_do_not_sum": "has parts that do not add up",
 }
 FIELDS = {
+    "outstanding_debt_principal": "Bond debt before interest",
     "outstanding_debt_interest": "Interest on bond debt", "outstanding_debt_total": "Bond debt",
     "total_property_tax": "Property tax", "valuation": "Taxable value",
     "total_property_tax/valuation": "Property tax against taxable value",
@@ -119,6 +120,9 @@ DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward"
            "Western Community College": "Western Nebraska Community College"}
 # Listed with school districts, but it is a body that works across 11 of them
 LEARNING_COMMUNITY = "learning-community-of-douglas-and-sarpy-counties"
+# The interest on these forms is too small to be all the interest still to come
+PARTIAL_INTEREST = {"papio-missouri-river-natural-resources-district",
+                    "upper-republican-natural-resources-district"}
 # Filed a waiver instead of a budget form, so there is nothing to itemize.
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
@@ -126,6 +130,10 @@ NOTES = {
     "blair": ["Past years' debt: the state recorded the same amount, $41,334,933.86, for 2022-23 and 2024-25, with $56.9 million in between. Both match the city's own cover pages, so the city may have carried an old figure forward. Ask before using it."],
     "springfield": ["The form lists $28,063,000 in sales tax for 2024-25, against $1.1 million the year before. That is what the page says. Ask the city before using it."],
     "loup-city-public-schools": ["The state's count of preschoolers went from 53 to 138 in 2025-26, a third of all students. We have not confirmed why. It lowers the 2025-26 per-student figures."],
+    "northeast-community-college": ["The college reports no bond debt, but its budget includes $1,788,738 in bond payments, and it paid similar amounts in the past two years. The $0 debt figure may leave something out. Ask the college before using it."],
+    "south-platte-natural-resources-district": ["The district reports no bond debt, but its budget includes $29,000 in bond payments. The $0 debt figure may leave something out. Ask the district before using it."],
+    "papio-missouri-river-natural-resources-district": ["The filing lists $113,552 in interest on $66.5 million of bonds. That is too little to be all the interest still to come, so the full cost of this debt is probably higher. Ask the district."],
+    "upper-republican-natural-resources-district": ["The filing lists $23,341 in interest on $26.5 million of bonds. That is too little to be all the interest still to come, so the full cost of this debt is probably higher. Ask the district."],
     "central-community-college": ["Nuckolls County set this college's 2025 tax rate at 20 cents per $100 by mistake, instead of 2 cents. The county found and fixed the error, according to a state audit. The Department of Revenue's list still shows the wrong rate, which makes its total about $2.6 million too high. The figures here are the college's request, so the mistake doesn't affect them."],
     "educational-service-unit-coordinating-council": ["This council coordinates the work of the state's 17 educational service units. It doesn't collect property tax."],
     "auburn": ["The city raised Water spending by $220,000 but left the old reserve on its utility page, so that page does not add up."],
@@ -369,7 +377,8 @@ def build_school(key, history, fixes, flags) -> dict:
 
 def build_district(key, history, fixes, flags, reach) -> dict:
     """A natural resources district, community college or educational service unit: totals,
-    history and the counties it taxes. Budgets and debt have not been compared with the filings."""
+    history and the counties it taxes. The 2025-26 warnings rely on
+    validation/district_filings_2025_check.csv in the data repo; recheck them each year."""
     kind, _, listed_as = key
     name = DISPLAY.get(listed_as, listed_as).replace(" NRD", " Natural Resources District")
     slug, now = slugify(name), history[FY]
@@ -388,7 +397,8 @@ def build_district(key, history, fixes, flags, reach) -> dict:
             "history": history_rows(history),
             "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
                      "interest": whole(num(now["outstanding_debt_interest"])),
-                     "total": whole(num(now["outstanding_debt_total"]))},
+                     "total": whole(num(now["outstanding_debt_total"])),
+                     **({"partialInterest": True} if slug in PARTIAL_INTEREST else {})},
             "notes": list(NOTES.get(slug, [])), **fixes_and_flags(fixes, flags)}
 
 

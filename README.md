@@ -18,7 +18,7 @@ For each of 93 counties and 524 cities and villages:
 
 For each of 245 school districts (244 districts and the Learning Community of Douglas and Sarpy Counties): property tax, tax rate, total budget, debt and history since 1999-2000. Spending by fund and special education's share cover three years; spending by purpose appears for the 28 districts where we found it in the filing. General Fund income by source comes from the Nebraska Department of Education for 2023-24 and 2024-25, along with the property tax, state aid and motor vehicle taxes named on the 2025-26 form. Enrollment goes back to 2006-07, and dollars per student appear next to the 10 districts closest in enrollment. The Learning Community has no income by source or enrollment.
 
-For each of 47 districts that cross county lines (23 natural resources districts, 6 community colleges, 17 educational service units and their coordinating council): property tax, tax rate, total budget, debt, history since 2000-01 and the counties it taxes. County lists include the ones that tax property there. Their budgets and debt have not been compared with the filings, and there are no income or spending details yet.
+For each of 47 districts that cross county lines (23 natural resources districts, 6 community colleges, 17 educational service units and their coordinating council): property tax, tax rate, total budget, debt, history since 2000-01 and the counties it taxes. County lists include the ones that tax property there. Their 2025-26 budgets and debt match the filings. There are no income or spending details yet.
 
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 

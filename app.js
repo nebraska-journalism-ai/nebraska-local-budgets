@@ -80,7 +80,7 @@
     const start = p.kind === "school" ? Math.max(0, all.findIndex((d) => d.v != null)) : 0, pts = all.slice(start);
     const hides = (key === "tax" || key === "rate") && p.withheld && p.withheld.length;
     const top = Math.max(...pts.map((d) => d.v || 0)), n = pts.length - 1;
-    $("chart-note").textContent = m.note +
+    $("chart-note").textContent = (key === "debt" && p.debt.partialInterest ? m.note.replace("future interest", "the interest listed on each form") : m.note) +
       (key === "students" && pts[0].y === "2006-2007" ? " Starts in 2006–07, after Nebraska merged its elementary-only districts into others. Earlier counts can't be compared." :
         key === "students" && start ? ` Starts when the state began counting this district separately under its current ID.${REASONS[p.slug] ? ` ${REASONS[p.slug]}` : ""}` :
         start && !hides ? ` Starts with the first year in the state's data.` : "") +
@@ -179,8 +179,8 @@
       out.push([words(p.spending[2]), "Most it can spend", `Not counting transfers between its own funds.${past}`]);
     }
     if (p.debt) {
-      out.push(p.debt.total ? [words(p.debt.total), "Bond debt", `${words(p.debt.principal || 0)} still owed plus ${words(p.debt.interest || 0)} in future interest.`]
-        : ["$0", "Bond debt", isDistrict ? "No bonds listed in the state's data." : "No bonds reported on the budget form."]);
+      out.push(p.debt.total ? [words(p.debt.total), "Bond debt", `${words(p.debt.principal || 0)} still owed plus ${words(p.debt.interest || 0)} in ${p.debt.partialInterest ? "interest listed on the form" : "future interest"}.`]
+        : ["$0", "Bond debt", isDistrict ? "No bond debt reported on the budget form." : "No bonds reported on the budget form."]);
     }
     return `<div class="stats">${out.map(([n, l, d]) => `<div class="stat"><div class="num">${n}</div><div class="label"><strong>${l}</strong>${d}</div></div>`).join("")}</div>`;
   }
@@ -201,7 +201,7 @@
         ${table(th("County") + th("Taxable value<br>in this district", "n") + th("Share", "n"), rows, "money")}
         <p class="note">From the Nebraska Department of Revenue's 2025 list of taxing subdivisions. To find out which district an address is in, check its property tax statement or ask the county assessor.</p></section>` : ""}
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
-        <p>${n ? "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and " + (p.slug === "central-community-college" ? "taxable value closely agrees. The tax differs because of <a href=\"https://auditors.nebraska.gov/APA_Reports/2026/CO65-12022026-July_1_2025_through_June_30_2026_Audit_Report_and_Management_Letter.pdf\">an error in Nuckolls County, described in a state audit</a> (management letter, page 3)." : "they closely agree.") : "It has no property tax or taxable value to check."} <strong>We have not compared the total budget or debt with the filing yet.</strong> Those figures, and all earlier years, come straight from the state auditor's data.</p>
+        <p>${n ? "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and " + (p.slug === "central-community-college" ? "taxable value closely agrees. The tax differs because of <a href=\"https://auditors.nebraska.gov/APA_Reports/2026/CO65-12022026-July_1_2025_through_June_30_2026_Audit_Report_and_Management_Letter.pdf\">an error in Nuckolls County, described in a state audit</a> (management letter, page 3)." : "they closely agree.") : "It has no property tax or taxable value to check."} We ${n ? "also " : ""}compared the 2025–26 total budget and debt with the filing, and they match. ${p.corrections.length ? "Any corrections to earlier years are listed below. " : ""}Other figures from earlier years come straight from the state auditor's data.</p>
         <p>We haven't pulled income or spending details for this type of district. <a href="${esc(p.pdf)}">Open the filing</a> to see them.</p></section>`;
   }
   const share = (v) => (v > 0 && v < 0.001 ? "Under 0.1%" : `${(v * 100).toFixed(1)}%`);
