@@ -5,7 +5,7 @@
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
 village, county, school district, multi-county district, sanitary and improvement district, fire
-district, township, airport authority, agricultural society and Omaha or Lincoln agency) and data/counties/<slug>.json
+district, township, airport authority, agricultural society, cemetery district and Omaha or Lincoln agency) and data/counties/<slug>.json
 (every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
@@ -27,7 +27,13 @@ SID = "Sanitary Improvement Districts"
 FIRE = "Fire Districts"
 # Small local governments that share a page layout, with the word each page uses and how many filed
 LOCAL = {"Townships": ("township", "township", 330), "Airport Authorities": ("airport", "authority", 48),
-         "Agricultural Societies": ("fair", "society", 82)}
+         "Agricultural Societies": ("fair", "society", 82), "Cemetery Districts": ("cemetery", "district", 84)}
+CEMETERY = "Cemetery Districts"
+# The state lists Farnam under "Multiple Counties". It files its budget with Lincoln County
+HOME = {"Farnam Cemetery District": "Lincoln County"}
+# Past taxable values that match the form but can't be right, so no tax rate is calculated
+WRONG_VALUE = {"Ash Hollow Cemetery District 3": "2014-2015", "Forest Lawn Rural Cemetery District": "2012-2013",
+               "West Garden Cemetery District 1": "2019-2020"}
 TYPE_ALIASES = {"Municipalities": CITY}
 # The five largest "Miscellaneous Districts," as the state lists them, with words people may search for
 MISC = "Miscellaneous Districts"
@@ -129,7 +135,10 @@ FIELDS = {
     "total_disbursements": "Budgeted spending",
 }
 # Names the state's data spells differently from the place itself
-DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward",
+DISPLAY = {"J Precinct Mt Pleasant Cemetery District": "J Precinct (Mt. Pleasant) Cemetery District",
+           "Union Lincoln Precinct Cemetery District": "Union (Lincoln Precinct) Cemetery District",
+           "Mt Hope Hewitt Cemetery District 5": "Mt. Hope Hewitt Cemetery District 5",
+           "LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward",
            "St Helena": "St. Helena", "St Paul": "St. Paul",
            "ONeill Rural Fire District 3": "O'Neill Rural Fire District 3",
            "St Edward Fire Protection District 3": "St. Edward Fire Protection District 3",
@@ -157,6 +166,12 @@ PARTIAL_INTEREST = {"papio-missouri-river-natural-resources-district",
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
 NOTES = {
+    "farnam-cemetery-district": ["The state lists this district under “Multiple Counties”. We show it under Lincoln County because it files its budget there."],
+    "union-lincoln-precinct-cemetery-district": ["The waiver is on the 2024-25 form, but it was stamped received in August 2025 and the state lists it under 2025-26."],
+    "ash-hollow-cemetery-district-3": ["Past years' taxable value: the 2014-15 form lists $34,932,793, which is only the Keith County part. Garden County's part is missing."],
+    "forest-lawn-rural-cemetery-district": ["Past years' taxable value: the 2012-13 form lists $961,704,417, but the county certificates in the same filing (pages 10 and 11) add up to $281,070,417."],
+    "west-garden-cemetery-district-1": ["Past years' taxable value: the 2019-20 form lists $1,187,249,317, but the county certificates in the same filing (pages 13 and 14) add up to $187,249,317. The form appears to have an extra 1."],
+    "trenton-cemetery-district": ["The 2016-17 form requests $89,420 in property tax and budgets $181,024. The years just before and after request $3,260 and $3,539. The state's figures match the form, so ask the district what happened."],
     "arlington-township-7-washington-county": ["The township requests $90,000 in property tax, but the Department of Revenue lists $104,190.41 as levied. State law gives Arlington, Kennard and Washington half of what the township's tax collects inside those villages. By our calculation, that is about $14,188, which accounts for the difference. The rate owners pay is about $0.017 per $100, not the $0.015 shown here."],
     "hooper-township-dodge-county": ["The township requests $118,914 in property tax, but the Department of Revenue lists $137,088.54 as levied. State law gives the city of Hooper half of what the township's tax collects inside the city. By our calculation, that is about $19,900, which is close to the difference but not an exact match. The rate owners pay is about $0.054 per $100, not the $0.047 shown here."],
     "niobrara-township-knox-county": ["The debt box on the form shows a spreadsheet error, “#NAME?”, instead of a number. The state recorded $0. Ask the township before using it."],
@@ -369,6 +384,12 @@ def main() -> None:
         raise SystemExit(f"Expected 410 fire districts, built {len(fires)}")
     filings = {(r["subdivision_type"], r["subdivision_name"]): r
                for r in read(src / "validation/township_airport_fair_filings_2025_check.csv")}
+    filings.update({(CEMETERY, r["subdivision_name"]): r for r in read(src / "validation/cemetery_filings_2025_check.csv")})
+    # Past years when a cemetery district's form left taxable value blank; the state's 0 means missing
+    no_value = defaultdict(set)
+    for r in read(src / "validation/reviewed.csv"):
+        if r["outcome"] == "not_on_filing" and r["field"] == "valuation" and "Cemetery District" in r["subdivision_name"]:
+            no_value[r["subdivision_name"]].add(r["fiscal_year"])
     revenue = {(r["subdivision_type"], r["auditor_name"]): r for r in read(src / "validation/revenue_comparison.csv")
                if r["tax_year"] == "2025"}
     values = {(r["subdivision_type"], r["county_name"], r["subdivision_name"]): num(r["valuation"]) or 0
@@ -377,13 +398,14 @@ def main() -> None:
     for key in history:
         if key[0] in LOCAL and FY in history[key]:
             d = build_local(key, history[key], fixes[key], flags[key], filings.pop((key[0], key[2])),
-                            revenue[key[0], key[2]], values, gaps)
+                            revenue[key[0], key[2]], values, gaps,
+                            reach[key[0], key[2]], no_value[key[2]] if key[0] == CEMETERY else ())
             if any(d["slug"] in group for group in (places, schools, districts, sids, agencies, fires, locals_)):
                 raise SystemExit(f"Two places share the address {d['slug']}")
             locals_[d["slug"]] = d
             counts[key[0]] += 1
     if filings or any(counts[t] != n for t, (_, _, n) in LOCAL.items()):
-        raise SystemExit(f"Wrong number of townships, airports or agricultural societies: {dict(counts)}")
+        raise SystemExit(f"Wrong number of townships, airports, agricultural societies or cemetery districts: {dict(counts)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
@@ -400,7 +422,7 @@ def main() -> None:
     places.update(agencies)
     places.update(fires)
     places.update(locals_)
-    fire_named = {(d["county"], d["listedAs"]): d for d in list(fires.values()) + list(locals_.values())}
+    fire_named = {(d.get("filedUnder", d["county"]), d["listedAs"]): d for d in list(fires.values()) + list(locals_.values())}
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -419,12 +441,13 @@ def main() -> None:
              "debt": whole(num(r["outstanding_debt_total"])),
              "status": r["filing_status"], "pdf": r["report_link"]}
             for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))] + [
-            # Fire districts based in another county that tax property here
-            {"name": d["name"], "type": FIRE, "page": d["slug"], "home": d["county"],
+            # Fire and cemetery districts that tax property here but are listed under another county
+            {"name": d["name"], "type": FIRE if d["kind"] == "fire" else CEMETERY, "page": d["slug"],
+             **({"home": d["county"]} if d["county"] != county else {}),
              "tax": d["history"][-1][1], "spending": d["history"][-1][5], "debt": d["history"][-1][3],
              "status": "reported", "pdf": d["pdf"]}
-            for d in sorted(fires.values(), key=lambda d: d["name"])
-            if d["county"] != county and any(c["name"] == county for c in d["counties"])] + [
+            for d in sorted(fires.values(), key=lambda d: d["name"]) + sorted((d for d in locals_.values() if d["kind"] == "cemetery"), key=lambda d: d["name"])
+            if d.get("filedUnder", d["county"]) != county and any(c["name"] == county for c in d["counties"])] + [
             {"name": d["name"], "type": d["type"], "slug": d["slug"], "share": c["share"], "counties": len(d["counties"]),
              "tax": d["history"][-1][1], "spending": d["history"][-1][5], "pdf": d["pdf"]}
             for d in sorted(districts.values(), key=lambda d: (list(DISTRICTS.values()).index(d["type"]), d["name"]))
@@ -434,7 +457,7 @@ def main() -> None:
          "population": p.get("population", 0),
          **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {}),
          **({"also": p["also"]} if p["kind"] in ("agency", "fair") or p["kind"] == "fire" and p["also"] else {}),
-         **({"counties": [c["name"] for c in p["counties"]]} if p["kind"] == "fire" and len(p["counties"]) > 1 else {}),
+         **({"counties": [c["name"] for c in p["counties"]]} if p["kind"] in ("fire", "cemetery") and len(p["counties"]) > 1 else {}),
          **({"nickname": p["nickname"], "number": p["number"]} if p["kind"] == "sid" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
@@ -655,21 +678,27 @@ def build_fire(key, history, fixes, flags, reach, filing, revenue) -> dict:
             "agrees": revenue["finding"] == "agrees", "debt": debt, "notes": notes, **fixes_and_flags(fixes, flags)}
 
 
-def build_local(key, history, fixes, flags, filing, revenue, values, reviewed) -> dict:
-    """A township, airport authority or county agricultural society: totals, history and where its tax
-    falls. The 2025-26 notes rely on validation/township_airport_fair_filings_2025_check.csv in the
-    data repo; recheck them each year."""
+def build_local(key, history, fixes, flags, filing, revenue, values, reviewed, reach, no_value) -> dict:
+    """A township, airport authority, county agricultural society or cemetery district: totals, history
+    and where its tax falls. The 2025-26 notes rely on township_airport_fair_filings_2025_check.csv and
+    cemetery_filings_2025_check.csv in the data repo's validation folder; recheck them each year."""
     group, county, listed_as = key
     kind, word, _ = LOCAL[group]
     name = DISPLAY.get(listed_as, re.sub(r"^St ", "St. ", listed_as))
     if kind == "township":
         name = re.sub(f" {county}$", f", {county}", name)
+    filed_under, county = county, HOME.get(listed_as, county)
     slug, now, rows = slugify(name), history[FY], history_rows(history)
     waiver = now["filing_status"] == "no_data"
     for r in rows:  # a year with no figures is not a $0 budget
         if r[0] in history and history[r[0]]["filing_status"] == "no_data":
             r[1:] = [None] * 5
+        if r[0] in no_value:
+            r[2] = None
     notes = list(NOTES.get(slug, []))
+    if no_value:
+        blank_years = [short_year(y) for y in sorted(no_value)]
+        notes.append(f"The {' and '.join(blank_years)} form{'s leave' if len(blank_years) > 1 else ' leaves'} taxable value blank, and we found no county certificate in the filing. So there is no taxable value or tax rate for {'those years' if len(blank_years) > 1 else 'that year'}.")
     if waiver:
         notes.append(f"This {word} filed a one-page waiver for 2025-26 instead of a budget, so there are no 2025-26 figures to show.")
     paid = {k: num(filing[k + "_payments"]) or 0 for k in ("bond", "airport_loan", "bank_loan", "other_debt")}
@@ -697,8 +726,14 @@ def build_local(key, history, fixes, flags, filing, revenue, values, reviewed) -
         shown, actual = (f"${100 * t / num(v):.3f}" for t, v in ((asked, now["valuation"]), (levied, revenue["revenue_valuation"])))
         rates = f"The rate owners pay is about {actual} per $100, not the {shown} shown here." if actual != shown else "The gap is too small to change the rate shown here."
         notes.append(f"The township requests ${asked:,.0f} in property tax, but the Department of Revenue lists ${levied:,.0f} as levied. One likely reason is a state law that gives cities and villages half of the township tax collected inside them. {rates}")
+    counties = taxed_counties(reach) if kind == "cemetery" else []
+    cents = 100 * asked / num(now["valuation"]) if kind == "cemetery" and asked else 0
+    if cents > 0.017:
+        notes.append(f"By our calculation, the tax rate is about {100 * cents:.2f} cents per $100. State law sets a limit of 1.7 cents for cemetery upkeep, and another 1.7 cents to buy cemetery land. The county board or voters can allow more. We found no explanation in the filing. Ask the district and the county before calling the rate a violation.")
+    if kind == "cemetery" and bool(counties) == waiver or counties and county not in [c["name"] for c in counties]:
+        raise SystemExit(f"{name}: wrong counties")
     # Whose property it taxes: the taxable value on an airport's form is its city's or its county's
-    area = {"township": "township", "fair": "county", "airport": ""}[kind]
+    area = {"township": "township", "fair": "county", "airport": "", "cemetery": ""}[kind]
     value, city = num(now["valuation"]) or 0, ""
     if kind == "airport" and now["total_property_tax"] not in ("", "0.00"):
         near = [(abs(value / v - 1), t, n) for (t, c, n), v in values.items() if c == county and v and abs(value / v - 1) < 0.006]
@@ -709,7 +744,8 @@ def build_local(key, history, fixes, flags, filing, revenue, values, reviewed) -
     if kind == "fair" and value and abs(value / values[COUNTY, county, county] - 1) > 0.006:
         raise SystemExit(f"{name}: taxable value is not the county's")
     found = revenue["finding"]
-    if found not in ("agrees", "levied_through_city", "tax_differs", "valuation_differs", "auditor_only_no_tax"):
+    if found not in ("agrees", "levied_through_city", "tax_differs", "valuation_differs", "auditor_only_no_tax") \
+            and not (waiver and found == "auditor_missing_valuation"):
         raise SystemExit(f"{name}: no wording for the Revenue finding {found}")
     debt = {k: whole(num(now["outstanding_debt_" + k])) for k in ("principal", "interest", "total")}
     if debt["principal"] and debt["interest"] < 0.03 * debt["principal"]:
@@ -717,6 +753,8 @@ def build_local(key, history, fixes, flags, filing, revenue, values, reviewed) -
     return {"slug": slug, "name": name, "listedAs": listed_as, "kind": kind, "county": county,
             "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
             **({"also": f"{county} Fair"} if kind == "fair" else {}),
+            **({"filedUnder": filed_under} if filed_under != county else {}), **({"counties": counties} if kind == "cemetery" else {}),
+            **({"badValue": [WRONG_VALUE[listed_as]]} if listed_as in WRONG_VALUE else {}),
             **({"area": area} if area else {}), **({"city": city, "citySlug": slugify(city)} if city else {}),
             **({"valueBlank": True} if blank else {}), **({"waiver": True} if waiver else {"debt": debt}),
             **({"levied": levied} if more else {}), "revenue": found, "notes": notes, **fixes_and_flags(fixes, flags)}
