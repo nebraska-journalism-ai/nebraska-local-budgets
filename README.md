@@ -1,6 +1,6 @@
 # Nebraska local budgets
 
-What do your city, county and schools do with your taxes? An app that shows the 2025-26 budget of every Nebraska county, city, village and school district that filed one.
+What do your local governments do with your taxes? An app that shows 2025-26 budgets for Nebraska's counties, cities, villages, school districts, and fire, hospital, cemetery and other local districts that filed one.
 
 **Use it:** https://nebraska-journalism-ai.github.io/nebraska-local-budgets/
 **Data:** [nebraska-budget-data](https://github.com/nebraska-journalism-ai/nebraska-budget-data)
