@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nebraska local budgets | Nebraska Journalism AI Workshop</title>
-  <meta name="description" content="Look up any Nebraska city, village, county or school district: property taxes, budget, debt and history.">
+  <meta name="description" content="Look up any Nebraska city, village, county, school district, natural resources district, community college or educational service unit: property taxes, budget, debt and history.">
   <link rel="icon" href="https://nebraska-journalism-ai.github.io/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="https://nebraska-journalism-ai.github.io/icon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="https://nebraska-journalism-ai.github.io/icon-192.png">
@@ -23,10 +23,10 @@
   <main id="main" class="wrap">
     <div id="intro">
       <h1>What do your city, county and schools do with your taxes?</h1>
-      <p class="lede">Look up the 2025&ndash;26 budget of any Nebraska city, village, county or school district. See its property taxes, total budget, debt and history. You can also see where the money goes.</p>
+      <p class="lede">Look up the 2025&ndash;26 budget of any Nebraska city, village, county or school district. See its property taxes, total budget, debt and history, and where the money goes. Natural resources districts, community colleges and educational service units have basic pages.</p>
     </div>
     <form class="finder" id="finder" role="search">
-      <label for="search">Find a city, county or school district</label>
+      <label for="search">Find a city, county, school or other district</label>
       <input id="search" type="search" autocomplete="off" placeholder="Try Blair or Omaha Public Schools">
       <p id="found" class="visually-hidden" aria-live="polite"></p>
       <ul id="matches" hidden></ul>
@@ -46,11 +46,12 @@
         <li><strong>Property tax is the amount requested,</strong> which can differ slightly from the amount billed.</li>
         <li><strong>Headline tax, taxable value and debt come from the state's data.</strong> We compared 2025&ndash;26 debt with the filings for school districts, but not for most cities and counties.</li>
         <li><strong>School districts show spending by fund.</strong> Most filings don't say how much goes to teaching or busing; we found it in 28, and their pages show it. Income by source, such as state aid, comes from the Nebraska Department of Education. District lines don't follow city or county lines, so check which district an address is in.</li>
+        <li><strong>Three kinds of districts cross county lines:</strong> natural resources districts, community colleges and educational service units. Together, each kind covers the whole state, so all taxable property is in one of each. Their pages show totals only, and we haven't compared their budgets or debt with the filings yet.</li>
         <li><strong>Per-student figures are our calculation.</strong> We divide each amount by that year's fall enrollment, including preschool. The state's official per-pupil cost uses different rules.</li>
         <li><strong>Very small places swing a lot.</strong> One project can multiply spending per resident in a village of 100.</li>
         <li><strong>Income and spending details were read from the PDFs by software,</strong> and some figures were entered by Claude, an AI model. Tables were checked to add up. No person has checked them all, so open the filing before you publish a number.</li>
       </ul>
-      <p>Sources: budget filings and data from the Nebraska Auditor of Public Accounts, downloaded December 2026; population estimates for July 1, 2025, from the U.S. Census Bureau; school enrollment from the Nebraska Department of Education. Data, methods and known problems: <a href="https://github.com/nebraska-journalism-ai/nebraska-budget-data">nebraska-budget-data</a>.</p>
+      <p>Sources: budget filings and data from the Nebraska Auditor of Public Accounts, downloaded December 2026; population estimates for July 1, 2025, from the U.S. Census Bureau; school enrollment from the Nebraska Department of Education; counties each district taxes, from the Nebraska Department of Revenue. Data, methods and known problems: <a href="https://github.com/nebraska-journalism-ai/nebraska-budget-data">nebraska-budget-data</a>.</p>
     </section>
   </main>
   <footer class="site">

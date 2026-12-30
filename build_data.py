@@ -4,8 +4,8 @@
     python3 build_data.py ../CityBudgets
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
-village, county and school district) and data/counties/<slug>.json (every government filed in
-that county). Stops if a place is missing or its spending does not add up.
+village, county, school district and multi-county district) and data/counties/<slug>.json
+(every government filed in that county, and the multi-county districts that tax it). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
 
@@ -20,6 +20,8 @@ from typing import Optional
 
 FY = "2025-2026"
 CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
+# Districts that cross county lines. Together, each type covers the whole state.
+DISTRICTS = {"Natural Resources Districts": "nrd", "Community Colleges": "college", "ESUs": "esu"}
 TYPE_ALIASES = {"Municipalities": CITY}
 PEERS = 10
 
@@ -109,7 +111,12 @@ DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward"
            "St Edward Public Schools": "St. Edward Public Schools",
            "St Paul Public School": "St. Paul Public School",
            "TriCounty Public School": "Tri County Public School",
-           "UMO N HO N Nation Public School": "Umonhon Nation Public School"}
+           "UMO N HO N Nation Public School": "Umonhon Nation Public School",
+           "Lewis and Clark NRD": "Lewis & Clark NRD",
+           "Papio Missouri River NRD": "Papio-Missouri River NRD",
+           "Upper Niobrara White NRD": "Upper Niobrara-White NRD",
+           "Mid Plains Community College": "Mid-Plains Community College",
+           "Western Community College": "Western Nebraska Community College"}
 # Listed with school districts, but it is a body that works across 11 of them
 LEARNING_COMMUNITY = "learning-community-of-douglas-and-sarpy-counties"
 # Filed a waiver instead of a budget form, so there is nothing to itemize.
@@ -119,6 +126,8 @@ NOTES = {
     "blair": ["Past years' debt: the state recorded the same amount, $41,334,933.86, for 2022-23 and 2024-25, with $56.9 million in between. Both match the city's own cover pages, so the city may have carried an old figure forward. Ask before using it."],
     "springfield": ["The form lists $28,063,000 in sales tax for 2024-25, against $1.1 million the year before. That is what the page says. Ask the city before using it."],
     "loup-city-public-schools": ["The state's count of preschoolers went from 53 to 138 in 2025-26, a third of all students. We have not confirmed why. It lowers the 2025-26 per-student figures."],
+    "central-community-college": ["Nuckolls County set this college's 2025 tax rate at 20 cents per $100 by mistake, instead of 2 cents. The county found and fixed the error, according to a state audit. The Department of Revenue's list still shows the wrong rate, which makes its total about $2.6 million too high. The figures here are the college's request, so the mistake doesn't affect them."],
+    "educational-service-unit-coordinating-council": ["This council coordinates the work of the state's 17 educational service units. It doesn't collect property tax."],
     "auburn": ["The city raised Water spending by $220,000 but left the old reserve on its utility page, so that page does not add up."],
     "smithfield": ["Balances do not carry from one year to the next on the village's own form."],
     "south-bend": ["The village board had not approved this budget when it was filed, according to the auditor's letter in the same PDF."],
@@ -238,17 +247,30 @@ def main() -> None:
             if school["slug"] in places or school["slug"] in schools:
                 raise SystemExit(f"Two places share the address {school['slug']}")
             schools[school["slug"]] = school
+    reach = defaultdict(list)
+    for r in read(src / "district_counties/district_counties.csv"):
+        reach[(r["subdivision_type"], r["subdivision_name"])].append(r)
+    districts = {}
+    for key in history:
+        if key[0] in DISTRICTS and FY in history[key]:
+            d = build_district(key, history[key], fixes[key], flags[key], reach[(key[0], key[2])])
+            if d["slug"] in places or d["slug"] in schools or d["slug"] in districts:
+                raise SystemExit(f"Two places share the address {d['slug']}")
+            districts[d["slug"]] = d
+    if len(districts) != 47:
+        raise SystemExit(f"Expected 47 multi-county districts, built {len(districts)}")
     listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
     if not schools or len(schools) != listed:
         raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if slug not in places and slug not in schools:
+        if slug not in places and slug not in schools and slug not in districts:
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
     compare(places)
     compare_schools(schools)
     places.update(schools)
+    places.update(districts)
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
@@ -262,10 +284,15 @@ def main() -> None:
              "spending": whole(num(r["total_disbursements"])),
              "debt": whole(num(r["outstanding_debt_total"])),
              "status": r["filing_status"], "pdf": r["report_link"]}
-            for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))])
+            for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))] + [
+            {"name": d["name"], "type": d["type"], "slug": d["slug"], "share": c["share"], "counties": len(d["counties"]),
+             "tax": d["history"][-1][1], "spending": d["history"][-1][5], "pdf": d["pdf"]}
+            for d in sorted(districts.values(), key=lambda d: (list(DISTRICTS.values()).index(d["type"]), d["name"]))
+            for c in d["counties"] if c["name"] == county])
     write(out / "index.json", [
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
-         "population": p.get("population", 0)}
+         "population": p.get("population", 0),
+         **({"also": p["also"], "counties": [c["name"] for c in p["counties"]]} if p["kind"] == "district" else {})}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
     for old in out.glob("*/*.json"):
@@ -338,6 +365,31 @@ def build_school(key, history, fixes, flags) -> dict:
                      "interest": whole(num(now["outstanding_debt_interest"])),
                      "total": whole(num(now["outstanding_debt_total"]))},
             "notes": notes, **fixes_and_flags(fixes, flags)}
+
+
+def build_district(key, history, fixes, flags, reach) -> dict:
+    """A natural resources district, community college or educational service unit: totals,
+    history and the counties it taxes. Budgets and debt have not been compared with the filings."""
+    kind, _, listed_as = key
+    name = DISPLAY.get(listed_as, listed_as).replace(" NRD", " Natural Resources District")
+    slug, now = slugify(name), history[FY]
+    # Explained on the page: a 2023 law ended most of the colleges' property tax
+    flags = [f for f in flags if not (kind == "Community Colleges" and f["rule"] == "unusual_implied_levy"
+                                      and f["fiscal_year"] >= "2024-2025")]
+    total = sum(int(r["taxable_value_2025"]) for r in reach)
+    counties = [{"name": r["county_name"], "slug": slugify(r["county_name"]), "value": int(r["taxable_value_2025"]),
+                 "share": round(int(r["taxable_value_2025"]) / total, 5)}
+                for r in sorted(reach, key=lambda r: -int(r["taxable_value_2025"]))]
+    if bool(counties) != bool(num(now["total_property_tax"])):
+        raise SystemExit(f"{name}: property tax and county list do not agree")
+    return {"slug": slug, "name": name, "listedAs": listed_as, "kind": "district", "type": DISTRICTS[kind],
+            "also": listed_as.replace("Educational Service Unit", "ESU"),
+            "county": now["county_name"], "counties": counties, "pdf": now["report_link"],
+            "history": history_rows(history),
+            "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
+                     "interest": whole(num(now["outstanding_debt_interest"])),
+                     "total": whole(num(now["outstanding_debt_total"]))},
+            "notes": list(NOTES.get(slug, [])), **fixes_and_flags(fixes, flags)}
 
 
 def school_spending(name, rows, now, problems) -> dict:

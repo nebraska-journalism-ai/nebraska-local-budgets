@@ -23,9 +23,10 @@ def rows(name):
 places = {}
 for f in (DATA / "places").glob("*.json"):
     p = json.loads(f.read_text(encoding="utf-8"))
-    places[(p["kind"], p["county"], plain(p["name"]))] = p
+    places[(p["kind"], p["county"], plain(p.get("listedAs") or p["name"]))] = p
 kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": "city",
-         "School Districts": "school"}
+         "School Districts": "school", "Natural Resources Districts": "district",
+         "Community Colleges": "district", "ESUs": "district"}
 # School taxes the state's data gets wrong, which the app must leave out
 withheld = {(r["county_name"], r["subdivision_name"], r["fiscal_year"])
             for r in rows("validation/flags.csv") if r["rule"] == "common_levy_missing"}
@@ -48,7 +49,7 @@ def same(where, ours, source):
 for r in rows("nebraska_budgets_checked.csv"):
     p = places.get((kinds.get(r["subdivision_type"]), r["county_name"], plain(r["subdivision_name"])))
     if p is None:
-        if r["subdivision_type"] == "School Districts" and r["fiscal_year"] == "2025-2026":
+        if r["subdivision_type"] in kinds and kinds[r["subdivision_type"]] in ("school", "district") and r["fiscal_year"] == "2025-2026":
             bad.append(f"{r['subdivision_name']}: no page")
         continue
     if p["kind"] == "school":
@@ -92,7 +93,7 @@ for name in ("city_detail", "county_detail"):
 
 # 3. Rows shown must add to the total shown
 for p in places.values():
-    if p.get("waiver") or p["kind"] == "school":
+    if p.get("waiver") or p["kind"] in ("school", "district"):
         continue
     for n in range(3):
         for part, total in (("income", "incomeTotal"), ("kinds", "spending"), ("purposes", "spending")):
@@ -234,6 +235,53 @@ for slug, (e, k, p) in listed.items():
         same(f"{p['name']} {c['label']} middle", c["median"], (theirs[half] + theirs[-half - 1]) / 2)
         if len(theirs) != c["n"]:
             bad.append(f"{p['name']} {c['label']}: compared with {c['n']}, expected {len(theirs)}")
+
+# 7. Districts that cross county lines, read again from the Department of Revenue's own list
+sys.path.insert(0, str(SRC))
+from compare_revenue import read_xlsx  # noqa: E402
+
+KIND = {"NAT. RESOURCE DIST.": "nrd", "COMMUNITY COLLEGE": "college", "ED. SERV. UNIT": "esu"}
+real, whole_county = {}, {}
+for r in next(iter(read_xlsx(SRC / "revenue/taxsubdiv_allcnty_compvtr_2024-2025.xlsx").values())).values():
+    if r.get("O") in KIND:
+        name = plain(r["P"].replace("ESU", "").replace("&", "and"))
+        real.setdefault((KIND[r["O"]], name), {})[plain(r["N"])] = float(r["U"])
+    elif r.get("O") == "COUNTY":
+        whole_county[plain(r["N"])] = float(r["U"])
+districts = [p for p in places.values() if p["kind"] == "district"]
+if len(districts) != 47 or len(real) != 46:
+    bad.append(f"{len(districts)} district pages and {len(real)} districts in the source")
+matched = set()
+for p in districts:
+    core = plain(p["listedAs"])
+    for word in ("nrd", "communitycollege", "educationalserviceunit"):
+        core = core.replace(word, "")
+    source = real.get((p["type"], core), {})
+    matched.add((p["type"], core))
+    shown = {plain(c["name"][:-len(" County")]): c for c in p["counties"]}
+    if set(shown) != set(source) or (not source and p["history"][-1][1]):
+        bad.append(f"{p['name']}: counties differ from the source")
+    for name, value in source.items():
+        if name not in shown:
+            continue
+        same(f"{p['name']} in {name}", shown[name]["value"], value)
+        if abs(shown[name]["share"] - value / sum(source.values())) > 0.0001:
+            bad.append(f"{p['name']} in {name}: wrong share")
+        listed_there = [x for x in json.loads((DATA / "counties" / f"{shown[name]['slug']}.json").read_text(encoding="utf-8")) if x.get("slug") == p["slug"]]
+        if len(listed_there) != 1 or listed_there[0]["tax"] != p["history"][-1][1] or listed_there[0]["share"] != shown[name]["share"]:
+            bad.append(f"{p['name']}: missing or wrong on the {name} county list")
+if set(real) - matched:
+    bad.append(f"Districts with no page: {sorted(set(real) - matched)}")
+for name, value in whole_county.items():
+    for kind in KIND.values():
+        checked += 1
+        got = sum(v.get(name, 0) for (k, _), v in real.items() if k == kind)
+        if abs(got / value - 1) > 0.001:
+            bad.append(f"{name}: {kind} districts cover {got / value:.1%} of its taxable value")
+for f in (DATA / "counties").glob("*.json"):
+    for x in json.loads(f.read_text(encoding="utf-8")):
+        if x.get("slug") and plain(f.stem.replace("-county", "")) not in {plain(c["name"][:-7]) for p in districts if p["slug"] == x["slug"] for c in p["counties"]}:
+            bad.append(f"{x['name']}: listed in {f.stem} but does not tax it")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))
