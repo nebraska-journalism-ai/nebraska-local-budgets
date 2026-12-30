@@ -140,6 +140,47 @@ for p in places.values():
             bad.append(f"{p['name']} {part}: {shown} figures shown, {expected.get((p['slug'], part), 0)} in the source")
     if sum(v is not None for v in p["special"]) != expected.get((p["slug"], "special"), 0):
         bad.append(f"{p['name']} special education: figures do not match the source")
+
+# 5. School income: group the source's accounts again and compare with each page
+GROUP = {"Local": "Local", "State": "State", "Federal": "Federal", "Other": "Other"}
+RENAMED = {"State aid": "State aid (the main school formula)", "Property tax credits": "Property tax credits paid by the state",
+           "Homestead exemption": "Homestead exemption, repaid by the state"}
+school = {plain(r["subdivision_name"]): r for r in rows("school_income/budget_2025_26.csv")}
+want, sums = {}, {}
+for r in rows("school_income/actual_income.csv"):
+    if r["subdivision_name"]:
+        k = plain(r["subdivision_name"]), r["budget_year"], GROUP[r["source"]], RENAMED.get(r["line"], r["line"])
+        want[k] = want.get(k, 0) + int(r["amount"])
+for r in rows("school_income/state_totals.csv"):
+    if r["subdivision_name"]:
+        k = plain(r["subdivision_name"]), r["budget_year"]
+        sums[k] = sums.get(k, 0) + int(r["total_receipts"])
+used = 0
+for p in places.values():
+    if p["kind"] != "school" or p["learningCommunity"]:
+        continue
+    who = [k for k, r in school.items() if r["report_link"] == p["pdf"]]
+    if len(who) != 1:
+        bad.append(f"{p['name']}: no single income record")
+        continue
+    who, m = who[0], p["moneyIn"]
+    for n, y in enumerate(m["years"]):
+        shown = {(who, y, g["source"], x["label"]): x["v"][n] for g in m["groups"] for x in g["lines"] if x["v"][n]}
+        real = {k: v for k, v in want.items() if k[:2] == (who, y) and v}
+        used += len(real)
+        checked += len(real) + 1
+        if shown != real:
+            bad.append(f"{p['name']} {y} income: lines differ from the source")
+        if abs((m["total"][n] or 0) - sums.get((who, y), 0)) > 5:
+            bad.append(f"{p['name']} {y} income: total differs from the state's own total")
+    r, b = school[who], p["budgetIn"]
+    for col, key in (("property_tax", "tax"), ("state_aid", "aid"), ("motor_vehicle_taxes", "vehicles"),
+                     ("official_state_aid_to_be_paid", "official"), ("official_state_aid_calculated", "calculated")):
+        checked += 1
+        if (b[key] is None) != (r[col] == "") or (r[col] and abs(b[key] - float(r[col])) > 1):
+            bad.append(f"{p['name']} 2025-26 income: {col} differs from the source")
+if used != sum(1 for v in want.values() if v):
+    bad.append("Some school income in the source is not on any page")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

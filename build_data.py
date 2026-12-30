@@ -215,12 +215,21 @@ def main() -> None:
         school_rows[(r["county_name"], r["subdivision_name"])].append(r)
     typed = {(r["county_name"], r["subdivision_name"]): int(r["cells_entered_by_claude"])
              for r in read(src / "school_detail/filings.csv")}
+    school_income = defaultdict(list)
+    for r in read(src / "school_income/actual_income.csv"):
+        school_income[r["subdivision_name"]].append(r)
+    income_budget = {r["subdivision_name"]: r for r in read(src / "school_income/budget_2025_26.csv")}
     schools = {}
     for key in history:
         if key[0] == SCHOOL and FY in history[key]:
             school = build_school(key, history[key], fixes[key], flags[key])
             school.update(school_spending(school["name"], school_rows[key[1:]], history[key][FY], problems))
             school["entered"] = typed[key[1:]]
+            if key[2] in income_budget:
+                b = income_budget[key[2]]
+                school.update(school_money_in(school_income[key[2]], b))
+                if b["entered_by_claude"] == "yes":
+                    school["entered"] += sum(b[k] != "" for k in ("state_aid", "motor_vehicle_taxes"))
             if school["slug"] in places or school["slug"] in schools:
                 raise SystemExit(f"Two places share the address {school['slug']}")
             schools[school["slug"]] = school
@@ -358,6 +367,36 @@ def school_spending(name, rows, now, problems) -> dict:
     return {"years": [{"y": y, "col": basis[y]} for y in order], "funds": funds, "spending": total,
             "general": general, "special": line("General", "spending_special_education"),
             "purposes": purposes, "reserve": left, "pages": dict(pages)}
+
+
+INCOME_YEARS = ("2023-2024", "2024-2025")
+INCOME_LABELS = {"State aid": "State aid (the main school formula)", "Property tax credits": "Property tax credits paid by the state",
+                 "Homestead exemption": "Homestead exemption, repaid by the state"}
+
+
+def school_money_in(rows, budget) -> dict:
+    """General Fund income: two actual years from the state, and what the filing names for 2025-26."""
+    val, groups = defaultdict(lambda: [None, None]), []
+    for r in rows:
+        v, n = val[(r["source"], r["line"])], INCOME_YEARS.index(r["budget_year"])
+        v[n] = (v[n] or 0) + int(r["amount"])
+    have = [any(r["budget_year"] == y for r in rows) for y in INCOME_YEARS]
+    for source in ("Local", "State", "Federal", "Other"):
+        lines = [{"label": INCOME_LABELS.get(k[1], k[1]), "v": v} for k, v in val.items() if k[0] == source and any(v)]
+        lines.sort(key=lambda p: (p["label"].startswith("Other "), -(p["v"][1] or 0), -(p["v"][0] or 0)))
+        if lines:
+            groups.append({"source": source, "lines": lines, "total": [
+                sum(p["v"][n] or 0 for p in lines) if have[n] else None for n in (0, 1)]})
+    # Credits are about a third of property tax plus credits in most districts. Far less suggests
+    # the district reported them as property tax.
+    tax, credits = val[("Local", "Property tax")][1] or 0, val[("State", "Property tax credits")][1] or 0
+    return {"districtId": budget["state_district_id"], "lowCredits": tax > 1e6 and credits < 0.15 * (tax + credits),
+            "moneyIn": {"years": list(INCOME_YEARS), "groups": groups, "total": [
+                sum(g["total"][n] for g in groups) if have[n] else None for n in (0, 1)]},
+            "budgetIn": {"tax": whole(num(budget["property_tax"])), "aid": whole(num(budget["state_aid"])),
+                         "vehicles": whole(num(budget["motor_vehicle_taxes"])),
+                         "official": whole(num(budget["official_state_aid_to_be_paid"])),
+                         "calculated": whole(num(budget["official_state_aid_calculated"])), "page": budget["pdf_page"]}}
 
 
 def waiver_place(slug, name, county, pop, history, link) -> dict:

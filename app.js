@@ -239,7 +239,7 @@
     const flags = p.flags.map((f) => `<li>${fy(f.year)}: ${esc(f.field.toLowerCase())} ${esc(f.why)}.</li>`).join("");
     return `<section aria-labelledby="src-h"><h2 id="src-h">Check it yourself</h2>
       <ul class="sources"><li><a href="${esc(p.pdf)}">The 2025–26 filing (PDF)</a>, from the state auditor</li>
-      ${p.entered ? `<li>Claude, an AI model, ${p.kind === "school" ? "entered" : "typed"} ${p.entered === 1 ? "one figure" : `${p.entered} figures`} from this filing${p.kind === "school" ? "" : "'s page images because software couldn't read them"}. Check this place's ${p.kind === "school" ? "" : "income and "}spending against the PDF.</li>` : ""}
+      ${p.entered ? `<li>Claude, an AI model, ${p.kind === "school" ? "entered" : "typed"} ${p.entered === 1 ? "one figure" : `${p.entered} figures`} from this filing${p.kind === "school" ? "" : "'s page images because software couldn't read them"}. Check this place's ${p.kind === "school" && !p.moneyIn ? "" : "income and "}spending against the PDF.</li>` : ""}
       <li><button type="button" class="link" id="dl">Download this place's figures (CSV)</button></li></ul>
       ${fixes ? `<h3>Where we differ from the state's data</h3><ul class="sources">${fixes}</ul>` : ""}
       ${flags ? `<h3>Unusual figures to check</h3><ul class="sources">${flags}</ul>` : ""}</section>`;
@@ -273,6 +273,40 @@
     "Cooperative": "programs shared with other districts",
     "Activities": "sports, clubs and other student activities",
   };
+  // Where a year is blank on the form for a known reason
+  const REASONS = {
+    "exeter-milligan-friend-public-schools": "Exeter-Milligan and Friend were separate districts until 2025–26.",
+    "lawrence-nelson-public-schools": "It reported with Sandy Creek as one unified district until mid-2024.",
+    "sandy-creek-schools": "It reported with Lawrence-Nelson as one unified district until mid-2024.",
+  };
+  const MONEY_IN = { Local: "Local sources", State: "State of Nebraska", Federal: "Federal government", Other: "Loans, transfers, sales and other" };
+  function schoolIncome(p) {
+    const m = p.moneyIn, b = p.budgetIn;
+    if (!m) return "";
+    const part = (s) => { const g = m.groups.find((x) => x.source === s); return g ? Math.round((g.total[1] / m.total[1]) * 100) : 0; };
+    const top = Math.max(1, ...m.groups.flatMap((g) => g.lines.map((l) => l.v[1] || 0)));
+    const cells = (v) => v.map((x) => `<td class="n">${both(x)}</td>`).join("");
+    const body = m.groups.map((g) => `<tr class="group"><th scope="row">${MONEY_IN[g.source]}</th>${cells(g.total)}</tr>` + (g.source === "Other" ? "" : g.lines.map((l) =>
+      `<tr><th scope="row">${esc(l.label)}<span class="meter" style="width:${Math.max(0, ((l.v[1] || 0) / top) * 100).toFixed(1)}%" aria-hidden="true"></span></th>${cells(l.v)}</tr>`).join(""))).join("") +
+      `<tr class="total"><th scope="row">Total</th>${cells(m.total)}</tr>`;
+    const credits = m.groups.some((g) => g.lines.some((l) => /tax credits/.test(l.label) && l.v[1]));
+    const merged = p.slug === "exeter-milligan-friend-public-schools";
+    const off = Math.abs(b.aid - b.official) > 1000;
+    const line = (label, v) => `<tr><th scope="row">${label}</th><td class="n">${full(v)}</td></tr>`;
+    return `<section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
+        <p>In ${fy(m.years[1])}, ${part("Local")}% of General Fund income came from local sources, ${part("State")}% from the state and ${part("Federal")}% from the federal government.${part("Other") >= 5 ? ` Another ${part("Other")}% was loans, transfers, sales and other money, which can include cash left by districts that merged or dissolved.` : ""} The General Fund pays for day-to-day costs. Bonds, buildings and school meals have their own funds and aren't in this table.</p>
+        ${table(th("Source") + m.years.map((y) => th(`${fy(y)}<br>actual`, "n")).join(""), body, "money", `General Fund only, without starting balances. Bars show ${fy(m.years[1])}.`)}
+        ${p.lowCredits ? `<p class="note"><strong>Check the local and state shares.</strong> The district reported ${credits ? "far less in" : "no"} property tax credits from the state for 2024–25, unlike most districts. The credits may be counted in its property tax line instead, which would make the local share look too high.</p>` : credits ? `<p class="note"><strong>Compare property tax with care.</strong> The state pays part of property tax bills through credits, and a 2024 law made those credits much larger. So property tax can fall and state money can rise in 2024–25 without the district asking for less.</p>` : ""}
+        ${m.total[0] == null ? `<p class="note">2023–24 is blank. ${REASONS[p.slug]}</p>` : merged ? `<p class="note">${REASONS[p.slug]} We added their figures together.</p>` : ""}
+        <p class="note">From the districts' yearly financial reports to the <a href="https://sfos.education.ne.gov/">Nebraska Department of Education</a>, not from the budget filing. The department can revise them.</p>
+        <h3>What the 2025–26 budget counts on</h3>
+        <p>The budget form names only three General Fund sources.</p>
+        ${table(th("Source") + th("2025–26<br>budget", "n"), line("Property tax", b.tax) + line("State aid (the main school formula)", b.aid) + line("Motor vehicle taxes", b.vehicles))}
+        ${off ? Math.abs(b.aid - b.calculated) <= 1 ? `<p class="note">The form uses the ${full(b.aid)} in state aid the state calculated. After adjustments, the official amount to be paid is ${full(b.official)}.</p>` : `<p class="note">The state's official list shows ${full(b.official)} in state aid, not the ${full(b.aid)} on the form. Ask the district why.</p>` : ""}
+        ${!b.vehicles ? `<p class="note">The form lists no motor vehicle taxes. The district received ${full(m.groups.flatMap((g) => g.lines).find((l) => l.label === "Motor vehicle taxes").v[1])} in 2024–25.</p>` : ""}
+        <p class="note">Don't compare this property tax figure with the actual years above. The budget counts all of it as property tax, including what the state will pay through credits.</p>
+        <p class="note">From the filing, <a href="${esc(p.pdf)}#page=${esc(b.page)}">page ${esc(b.page)}</a>.</p></section>`;
+  }
   function schoolSpending(p) {
     const said = p.funds.filter((f) => FUNDS[f.label]).map((f) => `<strong>${esc(f.label)}</strong>: ${FUNDS[f.label]}`).join("; ");
     const blank = p.years.filter((y, i) => p.spending[i] == null).map((y) => fy(y.y));
@@ -290,7 +324,7 @@
         <p>${p.learningCommunity ? "The Learning Community keeps its" : "Schools keep"} money in separate funds. A budget is the most ${p.learningCommunity ? "it" : "a district"} can spend, so it usually runs well above what gets spent.${usedShare(p)}</p>
         ${money(p, p.funds, { total: p.spending, noPeople: true, caption: "Includes transfers between funds, so some dollars count twice.", first: "Fund", aside: [{ label: "Left at the end of the year (for 2025–26, the planned reserve)", v: p.reserve }] })}
         ${said ? `<p class="note">${said}.</p>` : ""}
-        ${blank.length ? `<p class="note">The district left ${blank.join(" and ")} blank on its form.</p>` : ""}
+        ${blank.length ? `<p class="note">The district left ${blank.join(" and ")} blank on its form.${REASONS[p.slug] ? ` ${REASONS[p.slug]}` : ""}</p>` : ""}
         ${pages(p, "funds")}${special}${purpose}</section>`;
   }
 
@@ -311,6 +345,10 @@
       lines("funds, with transfers", p.funds);
     }
     if (p.kind === "school") {
+      if (p.moneyIn) {
+        p.moneyIn.groups.forEach((g) => g.lines.forEach((l) => l.v.forEach((v, i) => add(`general fund income, ${g.source.toLowerCase()}`, l.label, p.moneyIn.years[i], "actual, reported to the state", v))));
+        [["Property tax", p.budgetIn.tax], ["State aid", p.budgetIn.aid], ["Motor vehicle taxes", p.budgetIn.vehicles]].forEach(([l, v]) => add("general fund income named on the form", l, "2025-2026", "budget", v));
+      }
       lines("spending by fund, with transfers", p.funds);
       lines("general fund", [{ label: "Special education", v: p.special }, { label: "Total", v: p.general }]);
       lines("general fund by purpose, with transfers", p.purposes);
@@ -328,10 +366,10 @@
   function render(p, mine) {
     const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school";
     const people = isSchool ? (p.learningCommunity ? "Education agency" : "School district") : `${count(p.population)} residents`;
-    const detail = isSchool ? `${schoolSpending(p)}
+    const detail = isSchool ? `${schoolIncome(p)}${schoolSpending(p)}
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
         <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}${p.learningCommunity ? "We compared its 2025–26 total budget with the filing, and it matches. The form has no place to report debt." : "We also compared the 2025–26 total budget and debt with the filing. Any corrections are listed below."} Earlier years come straight from the state auditor's data, and most have not been checked.</p>
-        <p>Spending comes from the filing, and every fund adds up to its total. We haven't pulled income details, such as state aid. <a href="${esc(p.pdf)}">Open the filing</a> to see more. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
+        <p>Spending comes from the filing, and every fund adds up to its total. ${p.moneyIn ? "Income by source comes from the state, and every line adds up to the state's own totals." : "We haven't pulled its income details."} <a href="${esc(p.pdf)}">Open the filing</a> to see more. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
       <section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
         <p>New money each year. A government also starts the year with savings, and some spending comes from those.</p>
         ${money(p, p.income, { total: p.incomeTotal, caption: "Without starting balances or transfers.", first: "Source" })}
