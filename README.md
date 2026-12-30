@@ -1,6 +1,6 @@
 # Nebraska local budgets
 
-How does your city or county spend its money? An app that shows the 2025-26 budget of every Nebraska county, city and village that filed one.
+What do your city, county and schools do with your taxes? An app that shows the 2025-26 budget of every Nebraska county, city, village and school district that filed one.
 
 **Use it:** https://nebraska-journalism-ai.github.io/nebraska-local-budgets/
 **Data:** [nebraska-budget-data](https://github.com/nebraska-journalism-ai/nebraska-budget-data)
@@ -16,6 +16,8 @@ For each of 93 counties and 524 cities and villages:
 - Every other local government filed in the same county, with a link to each PDF
 - Where we differ from the state's data, unusual figures to check, and a CSV download
 
+For each of 245 school districts (244 districts and the Learning Community of Douglas and Sarpy Counties): property tax, tax rate, total budget, debt and history since 1999-2000. Income and spending details are not included yet.
+
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 
 ## How it works
@@ -28,7 +30,7 @@ python3 check_data.py ../nebraska-budget-data
 python3 -m http.server
 ```
 
-`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 89,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
+`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 118,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
 
 ## Notes on the data
 
@@ -36,6 +38,9 @@ python3 -m http.server
 - **Transfers are left out of spending and income,** except in "Total budget" and the lists of departments and funds. Utilities with their own budget are one total on the form, which can include transfers we can't separate. "Total budget" matches the state's figure, apart from our listed corrections.
 - **Similar places** are the 10 closest in population, by ratio. The comparison uses the median of those that list the item, and an item is hidden if fewer than five do.
 - **Tax rate** is property tax requested divided by taxable value. It is not an official levy.
+- **School tax and taxable value** for 2025-26 closely agree with Department of Revenue records in all 244 districts (within 5% for value and 10% for tax). Most school budgets and debt have not been compared with the filings.
+- **Omaha-area school taxes** are left out for 2009-10 through 2016-17 in 11 districts, because the state's figures are missing a shared levy.
+- **School taxable values** start in 2009-10 in the state's data, so tax rates do too.
 - **Five villages** (Burton, Gandy, Lorton, South Bend, Stockham) have no 2025-26 totals in the state's data. Their income and spending come from the filings.
 - **Anoka** filed a waiver instead of a budget, so only its history is shown.
 - **Huntley, Lamar, Santee and Winslow** have no 2025-26 budget and are not in the app.

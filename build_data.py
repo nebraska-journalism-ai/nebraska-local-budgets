@@ -4,7 +4,7 @@
     python3 build_data.py ../CityBudgets
 
 Writes data/index.json (search list), data/places/<slug>.json (one per city,
-village and county) and data/counties/<slug>.json (every government filed in
+village, county and school district) and data/counties/<slug>.json (every government filed in
 that county). Stops if a place is missing or its spending does not add up.
 Standard library only.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 FY = "2025-2026"
-CITY, COUNTY = "Cities and Villages", "Counties"
+CITY, COUNTY, SCHOOL = "Cities and Villages", "Counties", "School Districts"
 TYPE_ALIASES = {"Municipalities": CITY}
 PEERS = 10
 
@@ -96,7 +96,14 @@ FIELDS = {
 }
 # Names the state's data spells differently from the place itself
 DISPLAY = {"LaVista": "La Vista", "ONeill": "O'Neill", "St Edward": "St. Edward",
-           "St Helena": "St. Helena", "St Paul": "St. Paul"}
+           "St Helena": "St. Helena", "St Paul": "St. Paul",
+           "ONeill Public Schools": "O'Neill Public Schools",
+           "St Edward Public Schools": "St. Edward Public Schools",
+           "St Paul Public School": "St. Paul Public School",
+           "TriCounty Public School": "Tri County Public School",
+           "UMO N HO N Nation Public School": "Umonhon Nation Public School"}
+# Listed with school districts, but it is a body that works across 11 of them
+LEARNING_COMMUNITY = "learning-community-of-douglas-and-sarpy-counties"
 # Filed a waiver instead of a budget form, so there is nothing to itemize.
 WAIVERS = {"anoka"}
 # Known oddities in single filings, from the data repository's READMEs.
@@ -116,6 +123,9 @@ NOTES = {
     "blaine-county": ["Property tax is $812,152.96 on the cover of the filing and $821,652.96 in its summary."],
     "clay-county": ["The form shows a negative transfer in of $9,551,869.67 for 2024-25."],
     "seward-county": ["The county's own 2024-25 figures are $10,000 off, so that column does not add up."],
+    LEARNING_COMMUNITY: ["This is not a school district. The Learning Community runs programs across the 11 school districts in Douglas and Sarpy counties, and requests its own, smaller property tax in addition to theirs."],
+    "mccool-junction-public-schools": ["The state's data shows this district spending more than it has available. That is a mistake in the state's data: its $4,964,381 leaves out property tax. The filing shows $8,229,381 available (page 2)."],
+    "umonhon-nation-public-school": ["The district amended its budget on May 11, 2026. The amended filing shows a total budget of $31,771,643; the state's data, used here, has $32,621,643."],
     "platte-county": ["An overview page in the filing puts the assessor's and election office's figures on the wrong lines. The figures here come from the departments' own pages."],
 }
 
@@ -194,17 +204,28 @@ def main() -> None:
         places[slug]["entered"] = entered[key]
     if len(places) != 617:
         raise SystemExit(f"Expected 617 places, found {len(places)}")
+    schools = {}
+    for key in history:
+        if key[0] == SCHOOL and FY in history[key]:
+            school = build_school(key, history[key], fixes[key], flags[key])
+            if school["slug"] in places or school["slug"] in schools:
+                raise SystemExit(f"Two places share the address {school['slug']}")
+            schools[school["slug"]] = school
+    listed = sum(r["subdivision_type"] == SCHOOL for rows in in_county.values() for r in rows)
+    if not schools or len(schools) != listed:
+        raise SystemExit(f"Expected {listed} school districts, built {len(schools)}")
     for slug in NOTES:
-        if slug not in places:
+        if slug not in places and slug not in schools:
             raise SystemExit(f"A note names an unknown place: {slug}")
     if problems:
         raise SystemExit("Figures that do not add up:\n" + "\n".join(problems))
     compare(places)
+    places.update(schools)
 
     for folder in ("places", "counties"):
         (out / folder).mkdir(parents=True, exist_ok=True)
     for slug, place in places.items():
-        place.pop("_rates")
+        place.pop("_rates", None)
         write(out / "places" / f"{slug}.json", place)
     for county, rows in in_county.items():
         write(out / "counties" / f"{slugify(county)}.json", [
@@ -216,7 +237,7 @@ def main() -> None:
             for r in sorted(rows, key=lambda r: (r["subdivision_type"], r["subdivision_name"]))])
     write(out / "index.json", [
         {"slug": s, "name": p["name"], "kind": p["kind"], "county": p["county"],
-         "population": p["population"]}
+         "population": p.get("population", 0)}
         for s, p in sorted(places.items())])
     keep = {f"places/{s}.json" for s in places} | {f"counties/{slugify(c)}.json" for c in in_county}
     for old in out.glob("*/*.json"):
@@ -234,9 +255,60 @@ def write(path: Path, data) -> None:
 
 
 def history_rows(history) -> list:
-    return [[y] + [whole(num(history[y][f])) for f in (
+    """One row a year. Years the state's data skips are kept, with no values."""
+    first, last = int(min(history)[:4]), int(max(history)[:4])
+    return [[y] + [whole(num(history.get(y, {}).get(f))) for f in (
         "total_property_tax", "valuation", "outstanding_debt_total",
-        "total_resources_available", "total_disbursements")] for y in sorted(history)]
+        "total_resources_available", "total_disbursements")]
+            for y in (f"{n}-{n + 1}" for n in range(first, last + 1))]
+
+
+def fixes_and_flags(fixes, flags) -> dict:
+    return {
+        "corrections": [{"year": f["fiscal_year"], "field": FIELDS.get(f["field"], f["field"]),
+                         "from": f["original_value"], "to": f["corrected_value"],
+                         "page": f["pdf_page"], "why": f["evidence"]} for f in fixes],
+        "flags": [{"year": f["fiscal_year"], "field": FIELDS.get(f["field"], f["field"]),
+                   "why": RULES[f["rule"]]} for f in flags]}
+
+
+def short_year(y: str) -> str:
+    return f"{y[:4]}-{y[7:]}"
+
+
+def build_school(key, history, fixes, flags) -> dict:
+    """A school district: totals and history only, from the state's data."""
+    _, county, listed_as = key
+    name = DISPLAY.get(listed_as, listed_as)
+    slug, now, rows = slugify(name), history[FY], history_rows(history)
+    notes = list(NOTES.get(slug, []))
+
+    # Years when the state's tax figure is missing the Omaha area's shared levy
+    withheld = sorted(f["fiscal_year"] for f in flags if f["rule"] == "common_levy_missing")
+    if withheld:
+        for r in rows:
+            if r[0] in withheld:
+                r[1] = None
+        notes.append(f"Property tax and tax rate are left out for {short_year(withheld[0])} through {short_year(withheld[-1])}. In those years 11 Omaha-area districts shared a common property tax, and the state's figures for each district leave it out.")
+    flags = [f for f in flags if not (f["fiscal_year"] in withheld and "property_tax" in f["field"])]
+
+    skipped = [r[0] for r in rows if r[0] not in history]
+    if skipped:
+        notes.append(f"The state's data has no record under this name for {short_year(skipped[0])} through {short_year(skipped[-1])}.")
+    if rows[0][0] != "1999-2000" and slug != LEARNING_COMMUNITY:
+        notes.append(f"The state's data lists this district under this name starting in {short_year(rows[0][0])}. Budgets filed under earlier names, or by districts that merged into it, are not included.")
+    if len(rows) > 1:
+        for what, i in (("Total budget", 5), ("Bond debt", 3)):
+            a, b = rows[-2][i], rows[-1][i]
+            if a and b and abs(b - a) >= 1e6 and not 0.5 < b / a < 2:
+                notes.append(f"{what} went from ${a:,} in {short_year(rows[-2][0])} to ${b:,} in {short_year(FY)} in the state's data. We have not checked why. Open both filings before using it.")
+    return {"slug": slug, "name": name, "kind": "school", "county": county,
+            "countySlug": slugify(county), "pdf": now["report_link"], "history": rows,
+            "withheld": withheld, "learningCommunity": slug == LEARNING_COMMUNITY,
+            "debt": {"principal": whole(num(now["outstanding_debt_principal"])),
+                     "interest": whole(num(now["outstanding_debt_interest"])),
+                     "total": whole(num(now["outstanding_debt_total"]))},
+            "notes": notes, **fixes_and_flags(fixes, flags)}
 
 
 def waiver_place(slug, name, county, pop, history, link) -> dict:
@@ -374,11 +446,7 @@ def build_place(key, name, slug, pop, history, rows, link, fixes, flags, departm
         "utilities": utilities,
         "pages": {t: [pages[t].get(y) for y in order] for t in pages if t != "cover"},
         "notes": notes,
-        "corrections": [{"year": f["fiscal_year"], "field": FIELDS.get(f["field"], f["field"]),
-                         "from": f["original_value"], "to": f["corrected_value"],
-                         "page": f["pdf_page"], "why": f["evidence"]} for f in fixes],
-        "flags": [{"year": f["fiscal_year"], "field": FIELDS.get(f["field"], f["field"]),
-                   "why": RULES[f["rule"]]} for f in flags],
+        **fixes_and_flags(fixes, flags),
     }
     if kind == COUNTY:
         place["taxFunds"] = sorted(

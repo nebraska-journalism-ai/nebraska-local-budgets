@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nebraska local budgets | Nebraska Journalism AI Workshop</title>
-  <meta name="description" content="Look up any Nebraska city, village or county: property taxes, spending, debt and how it compares with places its size.">
+  <meta name="description" content="Look up any Nebraska city, village, county or school district: property taxes, budget, debt and history.">
   <link rel="icon" href="https://nebraska-journalism-ai.github.io/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="https://nebraska-journalism-ai.github.io/icon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="https://nebraska-journalism-ai.github.io/icon-192.png">
@@ -22,12 +22,12 @@
   </header>
   <main id="main" class="wrap">
     <div id="intro">
-      <h1>How does your city or county spend its money?</h1>
-      <p class="lede">Look up the 2025&ndash;26 budget of any Nebraska city, village or county: property taxes, spending, debt, and how it compares with places its size.</p>
+      <h1>What do your city, county and schools do with your taxes?</h1>
+      <p class="lede">Look up the 2025&ndash;26 budget of any Nebraska city, village, county or school district. See its property taxes, total budget, debt and history. City and county pages also show where the money goes.</p>
     </div>
     <form class="finder" id="finder" role="search">
-      <label for="search">Find a city, village or county</label>
-      <input id="search" type="search" autocomplete="off" placeholder="Try Blair or Washington County">
+      <label for="search">Find a city, county or school district</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Try Blair or Omaha Public Schools">
       <p id="found" class="visually-hidden" aria-live="polite"></p>
       <ul id="matches" hidden></ul>
     </form>
@@ -45,6 +45,7 @@
         <li><strong>Transfers are left out</strong> unless we say otherwise. Moving money between a government's own funds would count the same dollars twice.</li>
         <li><strong>Property tax is the amount requested,</strong> which can differ slightly from the amount billed.</li>
         <li><strong>Headline tax, taxable value and debt come from the state's data.</strong> Most debt figures have not been compared with the filings.</li>
+        <li><strong>School districts show totals only.</strong> We haven't pulled income and spending details from their filings. District lines don't follow city or county lines, so check which district an address is in.</li>
         <li><strong>Very small places swing a lot.</strong> One project can multiply spending per resident in a village of 100.</li>
         <li><strong>Income and spending details were read from the PDFs by software,</strong> and some figures were entered by Claude, an AI model. Tables were checked to add up. No person has checked them all, so open the filing before you publish a number.</li>
       </ul>

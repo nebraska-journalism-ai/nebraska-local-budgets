@@ -24,10 +24,17 @@ places = {}
 for f in (DATA / "places").glob("*.json"):
     p = json.loads(f.read_text(encoding="utf-8"))
     places[(p["kind"], p["county"], plain(p["name"]))] = p
-kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": "city"}
+kinds = {"Counties": "county", "Cities and Villages": "city", "Municipalities": "city",
+         "School Districts": "school"}
+# School taxes the state's data gets wrong, which the app must leave out
+withheld = {(r["county_name"], r["subdivision_name"], r["fiscal_year"])
+            for r in rows("validation/flags.csv") if r["rule"] == "common_levy_missing"}
+schools = set()
 bad, checked = [], 0
-# Seward's own 2024-25 form is $10,000 off, and Douglas's pages differ by $3
-KNOWN = {"Seward County 2024-2025 kinds", "Douglas County 2025-2026 total"}
+# Seward's own 2024-25 form is $10,000 off, and Douglas's pages differ by $3.
+# The state lists Hardy's 2001-02 budget twice, once with blanks; the app uses the full one.
+KNOWN = {"Seward County 2024-2025 kinds", "Douglas County 2025-2026 total",
+         "Hardy 2001-2002 total_resources_available", "Hardy 2001-2002 total_disbursements"}
 
 
 def same(where, ours, source):
@@ -41,15 +48,28 @@ def same(where, ours, source):
 for r in rows("nebraska_budgets_checked.csv"):
     p = places.get((kinds.get(r["subdivision_type"]), r["county_name"], plain(r["subdivision_name"])))
     if p is None:
+        if r["subdivision_type"] == "School Districts" and r["fiscal_year"] == "2025-2026":
+            bad.append(f"{r['subdivision_name']}: no page")
         continue
+    if p["kind"] == "school":
+        schools.add(p["slug"])
     h = [x for x in p["history"] if x[0] == r["fiscal_year"]]
     if len(h) != 1:
         bad.append(f"{p['name']} {r['fiscal_year']}: {len(h)} rows")
         continue
     for i, f in enumerate(("total_property_tax", "valuation", "outstanding_debt_total",
                            "total_resources_available", "total_disbursements"), 1):
-        if r[f] not in ("", "NA", "N/A"):
+        if i == 1 and (r["county_name"], r["subdivision_name"], r["fiscal_year"]) in withheld:
+            checked += 1
+            if h[0][1] is not None:
+                bad.append(f"{p['name']} {r['fiscal_year']}: shows a tax figure known to be wrong")
+        elif r[f] not in ("", "NA", "N/A"):
             same(f"{p['name']} {r['fiscal_year']} {f}", h[0][i], r[f])
+
+        elif h[0][i] is not None:
+            bad.append(f"{p['name']} {r['fiscal_year']} {f}: app {h[0][i]}, source blank")
+if len(schools) != sum(p["kind"] == "school" for p in places.values()):
+    bad.append("A school page has no record in the source")
 
 # 2. Income, transfers and reserves must account for the whole budget on the form
 for name in ("city_detail", "county_detail"):
@@ -72,7 +92,7 @@ for name in ("city_detail", "county_detail"):
 
 # 3. Rows shown must add to the total shown
 for p in places.values():
-    if p.get("waiver"):
+    if p.get("waiver") or p["kind"] == "school":
         continue
     for n in range(3):
         for part, total in (("income", "incomeTotal"), ("kinds", "spending"), ("purposes", "spending")):

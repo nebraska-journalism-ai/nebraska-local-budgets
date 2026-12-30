@@ -45,7 +45,7 @@
     $("matches").hidden = !flat(q);
     $("matches").innerHTML = hits.length
       ? hits.map((p) => `<li><a href="?place=${p.slug}" data-place="${p.slug}">${esc(p.name)} <span>${p.kind === "county" ? "County" : esc(p.county)}</span></a></li>`).join("")
-      : `<li class="none">No city, village or county by that name.</li>`;
+      : `<li class="none">No city, village, county or school district by that name.</li>`;
     $("found").textContent = flat(q) ? `${hits.length} match${hits.length === 1 ? "" : "es"}` : "";
   }
   function closeMatches() { $("matches").hidden = true; }
@@ -71,10 +71,15 @@
   }
   function drawChart(p, key) {
     const el = $("chart"), m = MEASURES[key];
-    const pts = p.history.map((h) => ({ y: h[0], v: m.get(h), flag: p.flags.some((f) => f.year === h[0] && m.flags.includes(f.field)) }));
+    const all = p.history.map((h) => ({ y: h[0], v: m.get(h), flag: p.flags.some((f) => f.year === h[0] && m.flags.includes(f.field)) }));
+    // School charts start at the first year with a figure; the state has no school values before 2009-10
+    const start = p.kind === "school" ? Math.max(0, all.findIndex((d) => d.v != null)) : 0, pts = all.slice(start);
+    const hides = (key === "tax" || key === "rate") && p.withheld && p.withheld.length;
     const top = Math.max(...pts.map((d) => d.v || 0)), n = pts.length - 1;
     $("chart-note").textContent = m.note +
-      (pts.some((d) => d.v == null) ? " Gaps are years with zero or nothing in the state's data." : "") +
+      (start && !hides ? ` Starts with the first year in the state's data.` : "") +
+      (hides ? ` ${fy(p.withheld[0])} through ${fy(p.withheld[p.withheld.length - 1])} are left out because the state's figures are incomplete.` : "") +
+      (pts.some((d) => d.v == null && !(hides && p.withheld.includes(d.y))) ? " Gaps are years with zero or nothing in the state's data." : "") +
       (pts.some((d) => d.flag && d.v != null) ? " Hollow circles are figures our checks found unusual." : "");
     if (!top) { el.innerHTML = `<p class="note">${key === "debt" ? "No debt reported in any year." : "Nothing reported in any year."}</p>`; return; }
 
@@ -148,20 +153,22 @@
 
   // ---------- sections ----------
   function tiles(p) {
-    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2], out = [];
+    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2] || [], out = [], isSchool = p.kind === "school";
     if (now[0] === "2025-2026" && now[1] && !p.stateMissing) {
       let change = "";
       if (before[1]) {
         const pct = ((now[1] - before[1]) / before[1]) * 100;
         change = Math.abs(pct) < 0.05 ? " About the same as the year before." : ` ${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(1)}% from the year before.`;
       }
-      out.push([words(now[1]), "Property tax", `${full(now[1] / p.population)} per resident.${change}`]);
+      out.push([words(now[1]), "Property tax", `${isSchool ? "" : `${full(now[1] / p.population)} per resident.`}${change}`.trim()]);
       if (now[2]) {
         const r = MEASURES.rate.get(now);
-        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
+        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${isSchool ? (p.learningCommunity ? "Learning Community" : "school district") : p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
       }
     }
-    if (!p.waiver && p.spending[2] != null) {
+    if (isSchool) {
+      if (now[5]) out.push([words(now[5]), "Total budget", "The most it can spend, including transfers between its own funds."]);
+    } else if (!p.waiver && p.spending[2] != null) {
       const past = p.spending[0] == null ? "" : ` It spent ${words(p.spending[0])} in ${fy(p.years[0].y)}.`;
       out.push([words(p.spending[2]), "Most it can spend", `Not counting transfers between its own funds.${past}`]);
     }
@@ -174,7 +181,7 @@
 
   function warnings(p) {
     const list = p.notes.slice();
-    if (p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
+    if (p.kind !== "school" && p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
     return list.length ? `<div class="warn">${list.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : "";
   }
 
@@ -248,7 +255,7 @@
     rows.forEach((r) => { (groups[r.type] = groups[r.type] || []).push(r); });
     const place = (t) => (first.includes(t) ? first.indexOf(t) : 9);
     $("neighbors").innerHTML = Object.keys(groups).sort((a, b) => place(a) - place(b) || a.localeCompare(b)).map((t) => {
-      const kind = { Counties: "county", "Cities and Villages": "city" }[t];
+      const kind = { Counties: "county", "Cities and Villages": "city", "School Districts": "school" }[t];
       const body = groups[t].sort((a, b) => (b.tax || 0) - (a.tax || 0) || a.name.localeCompare(b.name)).map((r) => {
         const slug = kind && known[`${kind}|${p.county}|${flat(r.name)}`];
         const amount = (v) => (r.status === "no_data" ? "–" : both(v));
@@ -264,7 +271,7 @@
     const add = (section, item, year, basis, v) => { if (v != null) out.push([p.name, p.county, section, item, year, basis, v]); };
     const lines = (section, rows) => (rows || []).forEach((r) => r.v.forEach((v, i) => add(section, r.label, p.years[i].y, BASIS[p.years[i].col], v)));
     p.history.forEach((h) => ["Property tax requested", "Taxable value", "Bond debt with interest", "Total resources available", "Total budget with transfers"].forEach((l, i) => add("history", l, h[0], "budget", h[i + 1])));
-    if (!p.waiver) {
+    if (!p.waiver && p.kind !== "school") {
       lines("income", p.income);
       lines("spending by purpose, without transfers", p.purposes);
       lines("spending by type, without transfers", p.kinds);
@@ -284,8 +291,12 @@
 
   // ---------- one place ----------
   function render(p, mine) {
-    const el = $("place"), isCounty = p.kind === "county", people = `${count(p.population)} residents`;
-    const detail = p.waiver ? "" : `
+    const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school";
+    const people = isSchool ? (p.learningCommunity ? "Education agency" : "School district") : `${count(p.population)} residents`;
+    const detail = isSchool ? `
+      <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
+        <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}Total budget and debt come straight from the state auditor's data. Most school figures of those two kinds have not been compared with the filings.</p>
+        <p>We haven't pulled income or spending details from school filings yet. <a href="${esc(p.pdf)}">Open the filing</a> to see the budget by fund. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
       <section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
         <p>New money each year. A government also starts the year with savings, and some spending comes from those.</p>
         ${money(p, p.income, { total: p.incomeTotal, caption: "Without starting balances or transfers.", first: "Source" })}
@@ -309,7 +320,7 @@
         <div class="chart" id="chart"></div><p class="note" id="chart-note"></p>${historyTable(p)}</section>
       ${detail}
       <section aria-labelledby="nb-h"><h2 id="nb-h">Every government that budgets in ${esc(p.county)}</h2>
-        <p>These are the local governments the state lists under ${esc(p.county)} for 2025–26. A tax bill includes only the ones that cover that address. Community colleges, natural resources districts and others that span counties aren't here.</p>
+        <p>These are the local governments the state lists under ${esc(p.county)} for 2025–26. A tax bill includes only the ones that cover that address. Community colleges, natural resources districts and others that span counties aren't here. A school district is listed only in its home county, even if it reaches into others.</p>
         <div id="neighbors"><p class="note">Loading…</p></div></section>
       ${sources(p)}`;
     el.hidden = false;
@@ -373,7 +384,7 @@
     else if (e.key === "Escape") { $("search").focus(); closeMatches(); }
   });
   $("county").addEventListener("change", () => {
-    const rank = (p) => (p.kind === "county" ? 0 : 1);
+    const rank = (p) => ["county", "city", "school"].indexOf(p.kind);
     $("county-places").innerHTML = index.filter((p) => p.county === $("county").value)
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((p) => `<li>${link(p)}</li>`).join("");
   });
