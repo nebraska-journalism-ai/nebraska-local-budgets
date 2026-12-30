@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nebraska local budgets | Nebraska Journalism AI Workshop</title>
+  <meta name="description" content="Look up any Nebraska city, village or county: property taxes, spending, debt and how it compares with places its size.">
+  <link rel="icon" href="https://nebraska-journalism-ai.github.io/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="https://nebraska-journalism-ai.github.io/icon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="https://nebraska-journalism-ai.github.io/icon-192.png">
+  <link rel="apple-touch-icon" href="https://nebraska-journalism-ai.github.io/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the data</a>
+  <header class="site">
+    <div class="wrap"><a class="wordmark" href="https://nebraska-journalism-ai.github.io/"><img src="https://nebraska-journalism-ai.github.io/icon-128.png" alt="" width="28" height="28">Nebraska Journalism AI Workshop</a></div>
+  </header>
+  <main id="main" class="wrap">
+    <div id="intro">
+      <h1>How does your city or county spend its money?</h1>
+      <p class="lede">Look up the 2025&ndash;26 budget of any Nebraska city, village or county: property taxes, spending, debt, and how it compares with places its size.</p>
+    </div>
+    <form class="finder" id="finder" role="search">
+      <label for="search">Find a city, village or county</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Try Blair or Washington County">
+      <p id="found" class="visually-hidden" aria-live="polite"></p>
+      <ul id="matches" hidden></ul>
+    </form>
+    <article id="place" tabindex="-1" hidden></article>
+    <section id="browse" aria-labelledby="browse-h">
+      <h2 id="browse-h">Or browse by county</h2>
+      <label for="county" class="visually-hidden">County</label>
+      <select id="county"><option value="">Choose a county</option></select>
+      <ul id="county-places" class="plain-list"></ul>
+    </section>
+    <section class="about" aria-labelledby="about-h">
+      <h2 id="about-h">About the data</h2>
+      <ul>
+        <li><strong>A budget is a ceiling, not a forecast.</strong> Most places spend well under it. Use the &ldquo;actual&rdquo; column for what was spent.</li>
+        <li><strong>Transfers are left out</strong> unless we say otherwise. Moving money between a government's own funds would count the same dollars twice.</li>
+        <li><strong>Property tax is the amount requested,</strong> which can differ slightly from the amount billed.</li>
+        <li><strong>Headline tax, taxable value and debt come from the state's data.</strong> Most debt figures have not been compared with the filings.</li>
+        <li><strong>Very small places swing a lot.</strong> One project can multiply spending per resident in a village of 100.</li>
+        <li><strong>Income and spending details were read from the PDFs by software,</strong> and some figures were entered by Claude, an AI model. Tables were checked to add up. No person has checked them all, so open the filing before you publish a number.</li>
+      </ul>
+      <p>Sources: budget filings and data from the Nebraska Auditor of Public Accounts, downloaded December 2026; population estimates for July 1, 2025, from the U.S. Census Bureau. Data, methods and known problems: <a href="https://github.com/nebraska-journalism-ai/nebraska-budget-data">nebraska-budget-data</a>.</p>
+    </section>
+  </main>
+  <footer class="site">
+    <div class="wrap">
+      <p class="name">Nebraska Journalism AI Workshop</p>
+      <p>Open data and tools for Nebraska newsrooms.</p>
+      <p>In partnership with the College of Journalism and Mass Communications, University of Nebraska&ndash;Lincoln.</p>
+    </div>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

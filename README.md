@@ -1,0 +1,43 @@
+# Nebraska local budgets
+
+How does your city or county spend its money? An app that shows the 2025-26 budget of every Nebraska county, city and village that filed one.
+
+**Status:** not published yet.
+**Data:** [nebraska-budget-data](https://github.com/nebraska-journalism-ai/nebraska-budget-data)
+
+## What it shows
+
+For each of 93 counties and 524 cities and villages:
+
+- Property tax, tax rate, the most it can spend, and debt
+- Each year since 2000-01, as a chart and a table
+- Where the money comes from and what it is spent on: two past years and the 2025-26 budget
+- Dollars per resident next to the 10 places closest in population
+- Every other local government filed in the same county, with a link to each PDF
+- Where we differ from the state's data, unusual figures to check, and a CSV download
+
+Each place has its own address, such as `?place=blair` or `?place=washington-county`.
+
+## How it works
+
+Plain HTML, CSS and JavaScript with no build step for the page. `build_data.py` turns the data repo's files into small JSON files under `data/`. Both scripts need only Python.
+
+```bash
+python3 build_data.py ../nebraska-budget-data
+python3 check_data.py ../nebraska-budget-data
+python3 -m http.server
+```
+
+`build_data.py` stops if a place is missing or its spending doesn't add up. `check_data.py` compares the result with the source files separately, about 89,000 figures. `.github/workflows/refresh-data.yml` runs both when started by hand from the Actions tab, and commits only what changed.
+
+## Notes on the data
+
+- **Transfers are left out of spending and income,** except in "Total budget" and the lists of departments and funds. Utilities with their own budget are one total on the form, which can include transfers we can't separate. "Total budget" matches the state's figure, apart from our listed corrections.
+- **Similar places** are the 10 closest in population, by ratio. The comparison uses the median of those that list the item, and an item is hidden if fewer than five do.
+- **Tax rate** is property tax requested divided by taxable value. It is not an official levy.
+- **Five villages** (Burton, Gandy, Lorton, South Bend, Stockham) have no 2025-26 totals in the state's data. Their income and spending come from the filings.
+- **Anoka** filed a waiver instead of a budget, so only its history is shown.
+- **Huntley, Lamar, Santee and Winslow** have no 2025-26 budget and are not in the app.
+- Notes about single places, such as Blair's debt, are in `NOTES` in `build_data.py`. Review them each year.
+
+Part of the [Nebraska Journalism AI Workshop](https://nebraska-journalism-ai.github.io/).

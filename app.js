@@ -1,0 +1,390 @@
+/* Nebraska local budgets. Reads data/index.json for the search list, then
+   data/places/<slug>.json and data/counties/<slug>.json for one place.
+   Each place has its own address: ?place=blair */
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const flat = (s) => s.toLowerCase().replace(/^saint /, "st ").replace(/[^a-z0-9]/g, "");
+  const fy = (y) => `${y.slice(0, 4)}–${y.slice(7)}`;
+  const count = (n) => n.toLocaleString("en-US");
+  const home = document.title;
+  let index = [], ticket = 0, redraw = null;
+
+  // ---------- numbers ----------
+  function full(v) { return v == null ? "–" : `${v < 0 ? "−" : ""}$${count(Math.abs(Math.round(v)))}`; }
+  function short(v) {
+    if (v == null) return "–";
+    const a = Math.abs(v), s = v < 0 ? "−" : "";
+    if (a >= 999.5e6) return `${s}$${(a / 1e9).toFixed(2)}B`;
+    if (a >= 999500) return `${s}$${(a / 1e6).toFixed(a >= 99.95e6 ? 0 : 1)}M`;
+    if (a >= 1e4) return `${s}$${Math.round(a / 1e3)}K`;
+    return full(v);
+  }
+  function words(v) {
+    const a = Math.abs(v), s = v < 0 ? "−" : "";
+    if (a >= 999.95e6) return `${s}$${(a / 1e9).toFixed(2)} billion`;
+    if (a >= 999950) return `${s}$${(a / 1e6).toFixed(1)} million`;
+    return full(v);
+  }
+  const both = (v) => (v == null ? "–" : `<span class="full">${full(v)}</span><span class="short">${short(v)}</span>`);
+  const rate = (v) => (v == null ? "–" : `$${v.toFixed(3)}`);
+  const link = (p) => `<a href="?place=${p.slug}" data-place="${p.slug}">${esc(p.name)}</a>`;
+
+  // ---------- search ----------
+  function find(q) {
+    const k = flat(q);
+    if (!k) return [];
+    const score = (n) => (n === k ? 0 : n.startsWith(k) ? 1 : n.includes(k) ? 2 : 9);
+    return index.map((p) => ({ p, s: score(flat(p.name)) })).filter((x) => x.s < 9)
+      .sort((a, b) => a.s - b.s || b.p.population - a.p.population).slice(0, 8).map((x) => x.p);
+  }
+  function showMatches() {
+    const q = $("search").value, hits = find(q);
+    $("matches").hidden = !flat(q);
+    $("matches").innerHTML = hits.length
+      ? hits.map((p) => `<li><a href="?place=${p.slug}" data-place="${p.slug}">${esc(p.name)} <span>${p.kind === "county" ? "County" : esc(p.county)}</span></a></li>`).join("")
+      : `<li class="none">No city, village or county by that name.</li>`;
+    $("found").textContent = flat(q) ? `${hits.length} match${hits.length === 1 ? "" : "es"}` : "";
+  }
+  function closeMatches() { $("matches").hidden = true; }
+
+  // ---------- history chart ----------
+  // A history row is [year, property tax, taxable value, debt, resources, total budget].
+  const MEASURES = {
+    tax: { label: "Property tax", get: (h) => h[1] || null, flags: ["Property tax", "Property tax against taxable value"], tip: words, axis: short, end: short,
+      note: "The amount requested each year, not adjusted for inflation." },
+    rate: { label: "Tax rate", get: (h) => (h[1] && h[2] ? (h[1] / h[2]) * 100 : null), flags: ["Property tax against taxable value", "Taxable value", "Property tax"], tip: (v) => `${rate(v)} per $100`, axis: (v) => `$${v.toFixed(2)}`, end: rate,
+      note: "Property tax divided by taxable value: what an owner pays per $100 of taxable value." },
+    value: { label: "Taxable value", get: (h) => h[2] || null, flags: ["Taxable value"], tip: words, axis: short, end: short,
+      note: "The value of all taxable property, not adjusted for inflation." },
+    spending: { label: "Total budget", get: (h) => h[5] || null, flags: ["Budgeted spending"], tip: words, axis: short, end: short,
+      note: "The most it could spend each year, including transfers between its own funds. Not adjusted for inflation." },
+    debt: { label: "Debt", get: (h) => h[3], flags: [], tip: words, axis: short, end: short,
+      note: "Bonds owed at the start of each year, with future interest. Not adjusted for inflation." },
+  };
+
+  function niceStep(max) {
+    const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    return [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw * 0.999);
+  }
+  function drawChart(p, key) {
+    const el = $("chart"), m = MEASURES[key];
+    const pts = p.history.map((h) => ({ y: h[0], v: m.get(h), flag: p.flags.some((f) => f.year === h[0] && m.flags.includes(f.field)) }));
+    const top = Math.max(...pts.map((d) => d.v || 0)), n = pts.length - 1;
+    $("chart-note").textContent = m.note +
+      (pts.some((d) => d.v == null) ? " Gaps are years with zero or nothing in the state's data." : "") +
+      (pts.some((d) => d.flag && d.v != null) ? " Hollow circles are figures our checks found unusual." : "");
+    if (!top) { el.innerHTML = `<p class="note">${key === "debt" ? "No debt reported in any year." : "Nothing reported in any year."}</p>`; return; }
+
+    const W = Math.max(300, el.clientWidth), H = W < 560 ? 240 : 300, L = 56, R = 16, T = 26, B = 28;
+    const step = niceStep(top), max = Math.ceil(top / step - 1e-9) * step;
+    const x = (i) => L + (i / Math.max(1, n)) * (W - L - R), y = (v) => T + (1 - v / max) * (H - T - B);
+    let grid = "", text = "", path = "", dots = "", pen = false;
+    for (let v = 0; v <= max * 1.001; v += step) {
+      grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v ? "" : "zero"}"/>`;
+      text += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v ? m.axis(v) : "$0"}</text>`;
+    }
+    const every = W < 560 ? 8 : 5;
+    pts.forEach((d, i) => {
+      if ((n - i) % every === 0) text += `<text x="${i === n ? W - R : x(i)}" y="${H - 6}" text-anchor="${i === n ? "end" : "middle"}">${fy(d.y)}</text>`;
+      if (d.v == null) { pen = false; return; }
+      path += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(d.v).toFixed(1)}`; pen = true;
+      const alone = (i === 0 || pts[i - 1].v == null) && (i === n || pts[i + 1].v == null);
+      if (d.flag) dots += `<circle class="flagged" cx="${x(i)}" cy="${y(d.v)}" r="5"/>`;
+      else if (alone || i === n) dots += `<circle class="dot" cx="${x(i)}" cy="${y(d.v)}" r="5"/>`;
+    });
+    const last = pts[n];
+    if (last.v != null) text += `<text class="end" x="${W - R}" y="${y(last.v) + (n && pts[n - 1].v > last.v && y(last.v) < H - B - 24 ? 20 : -11)}" text-anchor="end">${m.end(last.v)}</text>`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(m.label)} in ${esc(p.name)}, ${fy(pts[0].y)} to ${fy(last.y)}. Arrow keys read each year; the table below has every value."><g class="grid">${grid}</g>${text}<path d="${path}"/>${dots}<g class="hover"></g></svg><div class="tip" role="status" hidden></div>`;
+
+    const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), hover = el.querySelector(".hover");
+    let at = n;
+    function show(i) {
+      at = Math.max(0, Math.min(n, i));
+      const d = pts[at], px = x(at);
+      hover.innerHTML = `<line class="cross" x1="${px}" x2="${px}" y1="${T}" y2="${H - B}"/>${d.v == null ? "" : `<circle class="dot" cx="${px}" cy="${y(d.v)}" r="5"/>`}`;
+      tip.innerHTML = `${fy(d.y)}<b>${d.v == null ? "Zero or not reported" : m.tip(d.v)}</b>${d.flag ? "Unusual figure; check the filing" : ""}`;
+      tip.hidden = false;
+      const w = tip.offsetWidth;
+      tip.style.left = `${px + w + 14 > W ? Math.max(0, px - w - 10) : px + 10}px`;
+    }
+    function hide() { tip.hidden = true; hover.innerHTML = ""; }
+    function point(e) {
+      const b = svg.getBoundingClientRect(), sx = ((e.clientX - b.left) * W) / b.width;
+      show(Math.round(((sx - L) / (W - L - R)) * n));
+    }
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    svg.addEventListener("pointerleave", hide);
+    svg.addEventListener("focus", () => { if (svg.matches(":focus-visible")) show(at); });
+    svg.addEventListener("blur", hide);
+    svg.addEventListener("keydown", (e) => {
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n }[e.key];
+      if (to != null) { e.preventDefault(); show(to); } else if (e.key === "Escape") hide();
+    });
+  }
+
+  // ---------- tables ----------
+  const BASIS = { actual: "actual", actual_or_estimated: "actual or estimated", adopted_budget: "budget" };
+  const th = (label, cls) => `<th scope="col"${cls ? ` class="${cls}"` : ""}>${label}</th>`;
+  const table = (head, body, cls, caption) => `<div class="table-wrap"><table${cls ? ` class="${cls}"` : ""}>${caption ? `<caption>${esc(caption)}</caption>` : ""}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+
+  function money(p, rows, o) {
+    const cols = o.budgetOnly ? [2] : [0, 1, 2];
+    const top = Math.max(1, ...rows.map((r) => r.v[2] || 0));
+    const cls = (i) => (i === 1 ? "n mid" : "n");
+    const head = th(o.first) + cols.map((i) => th(`${fy(p.years[i].y)}<br>${BASIS[p.years[i].col]}`, cls(i))).join("") + th(`Per resident,<br>${fy(p.years[2].y)}`, "n");
+    const cells = (v) => cols.map((i) => `<td class="${cls(i)}">${both(v[i])}</td>`).join("") + `<td class="n">${v[2] == null ? "–" : full(v[2] / p.population)}</td>`;
+    const row = (r, kind) => `<tr${kind ? ` class="${kind}"` : ""}><th scope="row">${esc(r.label)}${kind ? "" : `<span class="meter" style="width:${Math.max(0, ((r.v[2] || 0) / top) * 100).toFixed(1)}%" aria-hidden="true"></span>`}</th>${cells(r.v)}</tr>`;
+    const body = rows.map((r) => row(r)).join("") + (o.total ? row({ label: "Total", v: o.total }, "total") : "") + (o.aside || []).map((r) => row(r, "aside")).join("");
+    return table(head, body, "money", `${o.caption} Bars show ${fy(p.years[2].y)}.`);
+  }
+  function pages(p, name) {
+    const list = [...new Set((p.pages[name] || []).filter(Boolean))].sort((a, b) => a - b);
+    return list.length ? `<p class="note">From the filing, ${list.map((n) => `<a href="${esc(p.pdf)}#page=${esc(n)}">page ${esc(n)}</a>`).join(", ")}.</p>` : "";
+  }
+
+  // ---------- sections ----------
+  function tiles(p) {
+    const now = p.history[p.history.length - 1], before = p.history[p.history.length - 2], out = [];
+    if (now[0] === "2025-2026" && now[1] && !p.stateMissing) {
+      let change = "";
+      if (before[1]) {
+        const pct = ((now[1] - before[1]) / before[1]) * 100;
+        change = Math.abs(pct) < 0.05 ? " About the same as the year before." : ` ${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(1)}% from the year before.`;
+      }
+      out.push([words(now[1]), "Property tax", `${full(now[1] / p.population)} per resident.${change}`]);
+      if (now[2]) {
+        const r = MEASURES.rate.get(now);
+        out.push([rate(r), "Tax rate per $100 of value", `Our calculation, not the official levy. About ${full(r * 2500)} a year to the ${p.kind === "county" ? "county" : "city or village"} alone on $250,000 of taxable value.`]);
+      }
+    }
+    if (!p.waiver && p.spending[2] != null) {
+      const past = p.spending[0] == null ? "" : ` It spent ${words(p.spending[0])} in ${fy(p.years[0].y)}.`;
+      out.push([words(p.spending[2]), "Most it can spend", `Not counting transfers between its own funds.${past}`]);
+    }
+    if (p.debt) {
+      out.push(p.debt.total ? [words(p.debt.total), "Bond debt", `${words(p.debt.principal || 0)} still owed plus ${words(p.debt.interest || 0)} in future interest.`]
+        : ["$0", "Bond debt", "No bonds reported on the budget form."]);
+    }
+    return `<div class="stats">${out.map(([n, l, d]) => `<div class="stat"><div class="num">${n}</div><div class="label"><strong>${l}</strong>${d}</div></div>`).join("")}</div>`;
+  }
+
+  function warnings(p) {
+    const list = p.notes.slice();
+    if (p.population < 500 && !p.waiver) list.push(`With ${p.population} residents, one project can swing the per-resident figures. Compare with care.`);
+    return list.length ? `<div class="warn">${list.map((n) => `<p>${esc(n)}</p>`).join("")}</div>` : "";
+  }
+
+  // City forms set aside about 1% of the tax request for the county treasurer
+  function commission(p) {
+    const asked = p.history[p.history.length - 1][1], line = p.income.find((i) => i.label === "Property tax");
+    const share = asked && line && line.v[2] ? 1 - line.v[2] / asked : 0;
+    return p.kind === "city" && share > 0.001 && share < 0.021;
+  }
+
+  // Share of an earlier budget that was used, transfers included on both sides
+  function usedShare(p) {
+    const h = p.history.find((r) => r[0] === p.years[0].y);
+    if (!h || !h[5] || p.spending[0] == null) return "";
+    const share = ((p.spending[0] + (p.transfers[0] || 0)) / h[5]) * 100;
+    if (share > 100.5) return ` In ${fy(h[0])} the filing shows more spent than the state's budget figure for that year. Check for an amended budget before reporting that.`;
+    return ` In ${fy(h[0])} it used ${share.toFixed(0)}% of its budget, counting transfers.`;
+  }
+
+  function comparison(p) {
+    if (!p.compare.length) return "";
+    const body = p.compare.map((c) => `<tr><th scope="row">${esc(c.label)}${c.operating ? ", day-to-day" : ""}</th><td class="n">${full(c.here)}</td><td class="n">${full(c.median)}</td><td class="n mid">${c.n} of 10</td></tr>`).join("");
+    return `<section aria-labelledby="cmp-h"><h2 id="cmp-h">How it compares</h2>
+      <p>Budgeted dollars per resident, next to the middle figure for the 10 ${p.kind === "county" ? "counties" : "cities and villages"} closest in population. A gap is a question to ask, not a finding: places put different costs on the same line, and some contract for services.</p>
+      ${table(th("Per resident, 2025–26") + th(esc(p.name), "n") + th("Similar places,<br>middle figure", "n") + th("Places<br>that list it", "n mid"), body)}
+      <p class="note">Similar places: ${p.peers.map((q) => `${link(q)} (${count(q.population)})`).join(", ")}.</p></section>`;
+  }
+
+  function taxFunds(p) {
+    if (!p.taxFunds || p.taxFunds.length < 2) return "";
+    return `<h3>Which funds the property tax goes to</h3>${table(th("Fund, as named on the form") + th("2025–26", "n"), p.taxFunds.map((f) => `<tr><th scope="row">${esc(f.label)}</th><td class="n">${full(f.v)}</td></tr>`).join(""))}`;
+  }
+  function offices(p) {
+    if (p.kind !== "county") return "";
+    const part = (rows, title, caption) => (rows.length ? `<details><summary>${title}</summary>${money(p, rows, { caption, first: "Name" })}</details>` : "");
+    const got = part(p.departments, "Every general-fund department", "General fund only, including any transfers to other funds. A sheriff or road department may also be paid from other funds.") +
+      part(p.funds, "Every fund", "Includes transfers between funds, so these add to more than the total above.");
+    return `<h3>Offices and funds</h3>${got ? `${got}<p class="note">A year is shown only if its figures add up to the county's own total. A dash means that year didn't, or nothing was listed.</p>`
+      : `<p class="note">We could not read this county's department pages reliably, or they did not add up. <a href="${esc(p.pdf)}">Open the filing</a> to see its offices.</p>`}`;
+  }
+  function utilities(p) {
+    if (!p.utilities.length) return "";
+    const keys = ["beginning_balance", "receipts", "spending", "reserve"];
+    return `<h3>Utilities with their own budget</h3>${table(th("2025–26 budget") + ["Start of year", "Money in", "Money out", "Left over"].map((l) => th(l, "n")).join(""),
+      p.utilities.map((u) => `<tr><th scope="row">${esc(u.label)}</th>${keys.map((k) => `<td class="n">${both(u[k])}</td>`).join("")}</tr>`).join(""))}`;
+  }
+  function historyTable(p) {
+    const head = th("Budget year") + ["Property tax", "Taxable value", "Rate per $100", "Total budget,<br>with transfers", "Bond debt,<br>with interest"].map((l) => th(l, "n")).join("");
+    const body = p.history.slice().reverse().map((h) => `<tr><th scope="row">${fy(h[0])}</th><td class="n">${full(h[1])}</td><td class="n">${full(h[2])}</td><td class="n">${rate(MEASURES.rate.get(h))}</td><td class="n">${full(h[5])}</td><td class="n">${full(h[3])}</td></tr>`).join("");
+    return `<details><summary>Every year in a table</summary>${table(head, body)}</details>`;
+  }
+  function sources(p) {
+    const said = (v) => (v === "" ? "nothing" : full(Number(v)));
+    const fixes = p.corrections.map((c) => `<li>${fy(c.year)} ${esc(c.field.toLowerCase())}: we use ${said(c.to)}; the state's data has ${said(c.from)}. ${esc(c.why)}. (Filing page ${esc(c.page)})</li>`).join("");
+    const flags = p.flags.map((f) => `<li>${fy(f.year)}: ${esc(f.field.toLowerCase())} ${esc(f.why)}.</li>`).join("");
+    return `<section aria-labelledby="src-h"><h2 id="src-h">Check it yourself</h2>
+      <ul class="sources"><li><a href="${esc(p.pdf)}">The 2025–26 filing (PDF)</a>, from the state auditor</li>
+      ${p.entered ? `<li>Claude, an AI model, typed ${p.entered === 1 ? "one figure" : `${p.entered} figures`} from this filing's page images because software couldn't read them. Check this place's income and spending against the PDF.</li>` : ""}
+      <li><button type="button" class="link" id="dl">Download this place's figures (CSV)</button></li></ul>
+      ${fixes ? `<h3>Where we differ from the state's data</h3><ul class="sources">${fixes}</ul>` : ""}
+      ${flags ? `<h3>Unusual figures to check</h3><ul class="sources">${flags}</ul>` : ""}</section>`;
+  }
+
+  async function neighbors(p, mine) {
+    let rows;
+    try { rows = await getJSON(`data/counties/${p.countySlug}.json`); }
+    catch (e) { if (mine === ticket) $("neighbors").innerHTML = `<p class="note">That list didn't load. Reload the page to try again.</p>`; return; }
+    if (mine !== ticket) return;
+    const known = Object.fromEntries(index.map((q) => [`${q.kind}|${q.county}|${flat(q.name)}`, q.slug]));
+    const groups = {}, first = ["Counties", "School Districts", "Cities and Villages"];
+    rows.forEach((r) => { (groups[r.type] = groups[r.type] || []).push(r); });
+    const place = (t) => (first.includes(t) ? first.indexOf(t) : 9);
+    $("neighbors").innerHTML = Object.keys(groups).sort((a, b) => place(a) - place(b) || a.localeCompare(b)).map((t) => {
+      const kind = { Counties: "county", "Cities and Villages": "city" }[t];
+      const body = groups[t].sort((a, b) => (b.tax || 0) - (a.tax || 0) || a.name.localeCompare(b.name)).map((r) => {
+        const slug = kind && known[`${kind}|${p.county}|${flat(r.name)}`];
+        const amount = (v) => (r.status === "no_data" ? "–" : both(v));
+        return `<tr><th scope="row">${slug && slug !== p.slug ? link({ slug, name: index.find((q) => q.slug === slug).name }) : esc(r.name)}</th><td class="n">${amount(r.tax)}</td><td class="n">${amount(r.spending)}</td><td>${r.pdf ? `<a href="${esc(r.pdf)}" aria-label="${esc(r.name)} filing, PDF">PDF</a>` : "–"}</td></tr>`;
+      }).join("");
+      return `<details${first.includes(t) ? " open" : ""}><summary>${esc(t)} (${groups[t].length})</summary>${table(th("Name") + th("Property tax", "n") + th("Total budget,<br>with transfers", "n") + th("Filing"), body)}</details>`;
+    }).join("");
+  }
+
+  // ---------- download ----------
+  function download(p) {
+    const out = [["place", "county", "section", "item", "budget_year", "basis", "amount"]];
+    const add = (section, item, year, basis, v) => { if (v != null) out.push([p.name, p.county, section, item, year, basis, v]); };
+    const lines = (section, rows) => (rows || []).forEach((r) => r.v.forEach((v, i) => add(section, r.label, p.years[i].y, BASIS[p.years[i].col], v)));
+    p.history.forEach((h) => ["Property tax requested", "Taxable value", "Bond debt with interest", "Total resources available", "Total budget with transfers"].forEach((l, i) => add("history", l, h[0], "budget", h[i + 1])));
+    if (!p.waiver) {
+      lines("income", p.income);
+      lines("spending by purpose, without transfers", p.purposes);
+      lines("spending by type, without transfers", p.kinds);
+      lines("totals", [{ label: "Income, without balances or transfers", v: p.incomeTotal }, { label: "Spending, without transfers", v: p.spending }, { label: "Transfers between own funds", v: p.transfers }, { label: "Left at the end of the year", v: p.reserve }]);
+      p.utilities.forEach((u) => ["beginning_balance", "receipts", "spending", "reserve"].forEach((k) => add("utilities", `${u.label}: ${k.replace("_", " ")}`, "2025-2026", "budget", u[k])));
+      (p.taxFunds || []).forEach((f) => add("property tax by fund", f.label, "2025-2026", "budget", f.v));
+      lines("general-fund departments, with transfers", p.departments);
+      lines("funds, with transfers", p.funds);
+    }
+    const cell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([out.map((r) => r.map(cell).join(",")).join("\n") + "\n"], { type: "text/csv" }));
+    a.download = `${p.slug}-budget.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---------- one place ----------
+  function render(p, mine) {
+    const el = $("place"), isCounty = p.kind === "county", people = `${count(p.population)} residents`;
+    const detail = p.waiver ? "" : `
+      <section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
+        <p>New money each year. A government also starts the year with savings, and some spending comes from those.</p>
+        ${money(p, p.income, { total: p.incomeTotal, caption: "Without starting balances or transfers.", first: "Source" })}
+        ${p.income.some((i) => i.label === "Other local income") ? `<p class="note">“Other local income” is one line on the form, with no breakdown. Ask the clerk about a big change.</p>` : ""}
+        ${commission(p) ? `<p class="note">The property tax line is a little under the amount requested above. The difference is the county treasurer's commission for collecting it.</p>` : ""}
+        ${p.income.some((i) => i.label === "Utilities with their own budget") ? `<p class="note">The form gives one total for utilities with their own budget. It can include transfers to or from other funds, which we can't separate, here or under spending.</p>` : ""}
+        ${pages(p, "receipts")}${taxFunds(p)}</section>
+      <section aria-labelledby="out-h"><h2 id="out-h">What it spends money on</h2>
+        <p>A budget is the most a government can spend, so it usually runs well above what gets spent.${usedShare(p)}</p>
+        ${money(p, p.purposes, { total: p.spending, budgetOnly: isCounty, caption: isCounty ? "Without transfers. The county form gives purposes for the budget year only." : "Without transfers.", first: "Purpose" })}
+        ${pages(p, "spending")}
+        <h3>What kind of spending</h3>
+        ${money(p, p.kinds, { total: p.spending, caption: "Without transfers.", first: "Kind", aside: [{ label: "Transfers between its own funds, not counted above", v: p.transfers }, { label: "Left at the end of the year", v: p.reserve }] })}
+        ${utilities(p)}${offices(p)}</section>
+      ${comparison(p)}`;
+    el.innerHTML = `<h1>${esc(p.name)}</h1>
+      <p class="where">${isCounty ? people : `${people} · ${link({ slug: p.countySlug, name: p.county })}`}</p>
+      ${tiles(p)}${warnings(p)}
+      <section aria-labelledby="hist-h"><h2 id="hist-h">Since ${fy(p.history[0][0])}</h2>
+        <div class="range" role="group" aria-label="What to chart">${Object.entries(MEASURES).map(([k, m]) => `<button type="button" data-measure="${k}">${m.label}</button>`).join("")}</div>
+        <div class="chart" id="chart"></div><p class="note" id="chart-note"></p>${historyTable(p)}</section>
+      ${detail}
+      <section aria-labelledby="nb-h"><h2 id="nb-h">Every government that budgets in ${esc(p.county)}</h2>
+        <p>These are the local governments the state lists under ${esc(p.county)} for 2025–26. A tax bill includes only the ones that cover that address. Community colleges, natural resources districts and others that span counties aren't here.</p>
+        <div id="neighbors"><p class="note">Loading…</p></div></section>
+      ${sources(p)}`;
+    el.hidden = false;
+    function choose(key) {
+      el.querySelectorAll("[data-measure]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.measure === key)));
+      redraw = () => drawChart(p, key);
+      redraw();
+    }
+    el.querySelectorAll("[data-measure]").forEach((b) => b.addEventListener("click", () => choose(b.dataset.measure)));
+    choose(p.history.some((h) => h[1]) ? "tax" : "spending");
+    $("dl").addEventListener("click", () => download(p));
+    neighbors(p, mine);
+  }
+
+  async function getJSON(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return r.json();
+  }
+  async function route(focus) {
+    const mine = ++ticket, slug = new URLSearchParams(location.search).get("place"), el = $("place");
+    closeMatches();
+    $("search").value = "";
+    redraw = null;
+    $("intro").hidden = $("browse").hidden = !!slug;
+    if (!slug) { el.hidden = true; el.innerHTML = ""; document.title = home; return; }
+    const hit = index.find((p) => p.slug === slug);
+    try {
+      if (!hit) throw new Error("unknown place");
+      const p = await getJSON(`data/places/${slug}.json`);
+      if (mine !== ticket) return;
+      document.title = `${p.name} budget | ${home}`;
+      render(p, mine);
+    } catch (e) {
+      if (mine !== ticket) return;
+      if (hit) console.error(e);
+      document.title = home;
+      el.hidden = $("browse").hidden = false;
+      el.innerHTML = hit ? `<h1>${esc(hit.name)}</h1><p>This budget didn't load. Reload the page to try again.</p>`
+        : `<h1>We don't have that place</h1><p>Search above, or pick a county below.</p>`;
+    }
+    if (focus) { window.scrollTo(0, 0); el.focus({ preventScroll: true }); }
+  }
+  function go(slug) { history.pushState(null, "", `?place=${slug}`); route(true); }
+
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-place]");
+    if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); go(a.dataset.place); }
+    else if (!e.target.closest("#finder")) closeMatches();
+  });
+  window.addEventListener("popstate", () => route(false));
+  let width = window.innerWidth;
+  window.addEventListener("resize", () => { if (redraw && window.innerWidth !== width) { width = window.innerWidth; redraw(); } });
+  $("search").addEventListener("input", showMatches);
+  $("search").addEventListener("focus", () => { if ($("search").value) showMatches(); });
+  $("finder").addEventListener("submit", (e) => { e.preventDefault(); const hit = find($("search").value)[0]; if (hit) go(hit.slug); });
+  $("finder").addEventListener("keydown", (e) => {
+    const stops = [$("search"), ...$("matches").querySelectorAll("a")], i = stops.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" && stops[i + 1]) { e.preventDefault(); stops[i + 1].focus(); }
+    else if (e.key === "ArrowUp" && i > 0) { e.preventDefault(); stops[i - 1].focus(); }
+    else if (e.key === "Escape") { $("search").focus(); closeMatches(); }
+  });
+  $("county").addEventListener("change", () => {
+    const rank = (p) => (p.kind === "county" ? 0 : 1);
+    $("county-places").innerHTML = index.filter((p) => p.county === $("county").value)
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((p) => `<li>${link(p)}</li>`).join("");
+  });
+
+  getJSON("data/index.json").then((d) => {
+    index = d;
+    $("county").insertAdjacentHTML("beforeend", d.filter((p) => p.kind === "county").map((p) => `<option>${esc(p.name)}</option>`).join(""));
+    route(false);
+  }).catch((e) => {
+    console.error(e);
+    $("place").hidden = false;
+    $("place").innerHTML = "<p>The list of places didn't load. Reload the page to try again.</p>";
+  });
+})();
