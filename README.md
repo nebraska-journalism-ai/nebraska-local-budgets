@@ -2,7 +2,7 @@
 
 How does your city or county spend its money? An app that shows the 2025-26 budget of every Nebraska county, city and village that filed one.
 
-**Status:** not published yet.
+**Use it:** https://nebraska-journalism-ai.github.io/nebraska-local-budgets/
 **Data:** [nebraska-budget-data](https://github.com/nebraska-journalism-ai/nebraska-budget-data)
 
 ## What it shows
@@ -32,6 +32,7 @@ python3 -m http.server
 
 ## Notes on the data
 
+- **490 figures are waiting for a person to check them.** Claude, an AI model, typed them from page images that software couldn't read. They are in 39 places, and each of those pages says so.
 - **Transfers are left out of spending and income,** except in "Total budget" and the lists of departments and funds. Utilities with their own budget are one total on the form, which can include transfers we can't separate. "Total budget" matches the state's figure, apart from our listed corrections.
 - **Similar places** are the 10 closest in population, by ratio. The comparison uses the median of those that list the item, and an item is hidden if fewer than five do.
 - **Tax rate** is property tax requested divided by taxable value. It is not an official levy.
