@@ -79,6 +79,13 @@ COMPARE = {
     COUNTY: ["Public safety, law enforcement", "Highways and roads",
              "General government", "Public health and social services"],
 }
+# Written-in worksheet lines that hold room to spend, not a purpose
+NOT_PLANS = re.compile(r"headroom|reserves|budget auth?ority|budget athority", re.I)
+SCHOOL_FUNDS = {
+    "General": "General Fund", "Bond": "Bond payments", "Special Building": "Special building",
+    "School Nutrition": "School meals (nutrition)", "Employee Benefit": "Employee benefits",
+    "Student Fee": "Student fees", "Qualified Capital Purpose Undertaking": "Qualified capital purpose",
+    "CICF": "“CICF,” as labeled on the form"}
 RULES = {
     "zero_or_blank_between_values": "is zero or blank between years that have values",
     "unusual_implied_levy": "gives an unusual tax rate for this place",
@@ -124,7 +131,7 @@ NOTES = {
     "blaine-county": ["Property tax is $812,152.96 on the cover of the filing and $821,652.96 in its summary."],
     "clay-county": ["The form shows a negative transfer in of $9,551,869.67 for 2024-25."],
     "seward-county": ["The county's own 2024-25 figures are $10,000 off, so that column does not add up."],
-    LEARNING_COMMUNITY: ["This is not a school district. The Learning Community runs programs across the 11 school districts in Douglas and Sarpy counties, and requests its own, smaller property tax in addition to theirs."],
+    LEARNING_COMMUNITY: ["This is not a school district. The Learning Community runs programs across the 11 school districts in Douglas and Sarpy counties, and requests its own, smaller property tax in addition to theirs.", "The filing opens with a letter from the state auditor's office saying the budget it first received had numerous errors. The spending figures here come from the corrected pages."],
     "platte-county": ["An overview page in the filing puts the assessor's and election office's figures on the wrong lines. The figures here come from the departments' own pages."],
 }
 
@@ -203,10 +210,17 @@ def main() -> None:
         places[slug]["entered"] = entered[key]
     if len(places) != 617:
         raise SystemExit(f"Expected 617 places, found {len(places)}")
+    school_rows = defaultdict(list)
+    for r in read(src / "school_detail/school_detail.csv"):
+        school_rows[(r["county_name"], r["subdivision_name"])].append(r)
+    typed = {(r["county_name"], r["subdivision_name"]): int(r["cells_entered_by_claude"])
+             for r in read(src / "school_detail/filings.csv")}
     schools = {}
     for key in history:
         if key[0] == SCHOOL and FY in history[key]:
             school = build_school(key, history[key], fixes[key], flags[key])
+            school.update(school_spending(school["name"], school_rows[key[1:]], history[key][FY], problems))
+            school["entered"] = typed[key[1:]]
             if school["slug"] in places or school["slug"] in schools:
                 raise SystemExit(f"Two places share the address {school['slug']}")
             schools[school["slug"]] = school
@@ -276,7 +290,7 @@ def short_year(y: str) -> str:
 
 
 def build_school(key, history, fixes, flags) -> dict:
-    """A school district: totals and history only. The 2025-26 warnings below rely on
+    """A school district: totals, history and notes. The 2025-26 warnings below rely on
     validation/school_filings_2025_check.csv in the data repo; recheck them each year."""
     _, county, listed_as = key
     name = DISPLAY.get(listed_as, listed_as)
@@ -309,6 +323,41 @@ def build_school(key, history, fixes, flags) -> dict:
                      "interest": whole(num(now["outstanding_debt_interest"])),
                      "total": whole(num(now["outstanding_debt_total"]))},
             "notes": notes, **fixes_and_flags(fixes, flags)}
+
+
+def school_spending(name, rows, now, problems) -> dict:
+    """Spending by fund for three years, and by purpose where the filing lists it."""
+    basis = {r["budget_year"]: r["column"] for r in rows}
+    order = [f"{int(FY[:4]) - n}-{int(FY[:4]) - n + 1}" for n in (2, 1, 0)]
+    basis = {**dict(zip(order, ("actual", "actual_or_estimated", "adopted_budget"))), **basis}
+    val, pages = {}, defaultdict(lambda: [None] * 3)
+    for r in rows:
+        n = order.index(r["budget_year"])
+        val.setdefault((r["table"], r["item"], r["category"]), [None] * 3)[n] = whole(float(r["amount"]))
+        pages["funds" if r["table"] == "funds" else "purposes"][n] = r["pdf_page"]
+
+    def line(item, cat, table="funds"):
+        return val.get((table, item, cat), [None] * 3)
+
+    items = [i for i in dict.fromkeys(r["item"] for r in rows if r["table"] == "funds") if i != "Total"]
+    funds = [{"label": SCHOOL_FUNDS.get(i, i), "v": line(i, "spending")} for i in items if any(line(i, "spending"))]
+    purposes = [{"label": i, "v": line(i, "", "general_fund")}
+                for i in dict.fromkeys(r["item"] for r in rows if r["table"] == "general_fund")]
+    for part in (funds, purposes):
+        part.sort(key=lambda p: (bool(NOT_PLANS.search(p["label"])), -(p["v"][2] or 0), -(p["v"][0] or 0)))
+    total, general = line("Total", "spending"), line("General", "spending")
+    for what, part, want in (("funds", funds, total), ("purposes", purposes, general)):
+        for n in range(3):
+            got = sum(p["v"][n] or 0 for p in part)
+            if part and abs(got - (want[n] or 0)) > 15:
+                problems.append(f"{name} {order[n]}: {what} add to {got:,}, not {want[n]}")
+    if total[2] is None or abs(total[2] - num(now["total_disbursements"])) > 2:
+        problems.append(f"{name}: filing and checked data differ on the 2025-26 budget")
+    left = [a if a is not None else b for a, b in zip(line("Total", "ending_balance"), line("Total", "cash_reserve"))]
+    left = [0 if v is None and t is not None else v for v, t in zip(left, total)]
+    return {"years": [{"y": y, "col": basis[y]} for y in order], "funds": funds, "spending": total,
+            "general": general, "special": line("General", "spending_special_education"),
+            "purposes": purposes, "reserve": left, "pages": dict(pages)}
 
 
 def waiver_place(slug, name, county, pop, history, link) -> dict:

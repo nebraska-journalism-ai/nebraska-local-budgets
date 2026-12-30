@@ -103,6 +103,43 @@ for p in places.values():
                 checked += 1
                 if abs(got - p[total][n]) > 20:
                     bad.append(f"{p['name']} {p['years'][n]['y']} {part}: rows {got:,}, total {p[total][n]:,}")
+
+# 4. Every school spending figure in the source must appear on that school's page, and nothing else
+LABELS = {"General": "General Fund", "Bond": "Bond payments", "Special Building": "Special building",
+          "School Nutrition": "School meals (nutrition)", "Employee Benefit": "Employee benefits",
+          "Student Fee": "Student fees", "Qualified Capital Purpose Undertaking": "Qualified capital purpose",
+          "CICF": "“CICF,” as labeled on the form"}
+expected = {}
+for r in rows("school_detail/school_detail.csv"):
+    p = places[("school", r["county_name"], plain(r["subdivision_name"]))]
+    n = [y["y"] for y in p["years"]].index(r["budget_year"])
+    if p["years"][n]["col"] != r["column"]:
+        bad.append(f"{p['name']} {r['budget_year']}: wrong basis")
+    where = f"{p['name']} {r['budget_year']} {r['item']} {r['category']}"
+    if r["table"] == "general_fund" or (r["category"] == "spending" and r["item"] != "Total"):
+        part = "purposes" if r["table"] == "general_fund" else "funds"
+        label = r["item"] if part == "purposes" else LABELS.get(r["item"], r["item"])
+        hit = [x["v"][n] for x in p[part] if x["label"] == label]
+        same(where, hit[0] if len(hit) == 1 else None, r["amount"])
+        expected[(p["slug"], part)] = expected.get((p["slug"], part), 0) + 1
+        if r["item"] == "General":
+            same(where, p["general"][n], r["amount"])
+    elif r["category"] == "spending":
+        same(where, p["spending"][n], r["amount"])
+    elif r["item"] == "Total" and r["category"] in ("ending_balance", "cash_reserve"):
+        same(where, p["reserve"][n], r["amount"])
+    elif r["category"] == "spending_special_education":
+        same(where, p["special"][n], r["amount"])
+        expected[(p["slug"], "special")] = expected.get((p["slug"], "special"), 0) + 1
+for p in places.values():
+    if p["kind"] != "school":
+        continue
+    for part in ("funds", "purposes"):
+        shown = sum(v is not None for x in p[part] for v in x["v"])
+        if shown != expected.get((p["slug"], part), 0):
+            bad.append(f"{p['name']} {part}: {shown} figures shown, {expected.get((p['slug'], part), 0)} in the source")
+    if sum(v is not None for v in p["special"]) != expected.get((p["slug"], "special"), 0):
+        bad.append(f"{p['name']} special education: figures do not match the source")
 bad = [b for b in bad if b.split(":")[0] not in KNOWN]
 print(f"{len(places)} places, {checked:,} figures checked, {len(bad)} problems")
 print("\n".join(bad[:40]))

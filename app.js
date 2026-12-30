@@ -140,8 +140,8 @@
     const cols = o.budgetOnly ? [2] : [0, 1, 2];
     const top = Math.max(1, ...rows.map((r) => r.v[2] || 0));
     const cls = (i) => (i === 1 ? "n mid" : "n");
-    const head = th(o.first) + cols.map((i) => th(`${fy(p.years[i].y)}<br>${BASIS[p.years[i].col]}`, cls(i))).join("") + th(`Per resident,<br>${fy(p.years[2].y)}`, "n");
-    const cells = (v) => cols.map((i) => `<td class="${cls(i)}">${both(v[i])}</td>`).join("") + `<td class="n">${v[2] == null ? "–" : full(v[2] / p.population)}</td>`;
+    const head = th(o.first) + cols.map((i) => th(`${fy(p.years[i].y)}<br>${BASIS[p.years[i].col]}`, cls(i))).join("") + (o.noPeople ? "" : th(`Per resident,<br>${fy(p.years[2].y)}`, "n"));
+    const cells = (v) => cols.map((i) => `<td class="${cls(i)}">${both(v[i])}</td>`).join("") + (o.noPeople ? "" : `<td class="n">${v[2] == null ? "–" : full(v[2] / p.population)}</td>`);
     const row = (r, kind) => `<tr${kind ? ` class="${kind}"` : ""}><th scope="row">${esc(r.label)}${kind ? "" : `<span class="meter" style="width:${Math.max(0, ((r.v[2] || 0) / top) * 100).toFixed(1)}%" aria-hidden="true"></span>`}</th>${cells(r.v)}</tr>`;
     const body = rows.map((r) => row(r)).join("") + (o.total ? row({ label: "Total", v: o.total }, "total") : "") + (o.aside || []).map((r) => row(r, "aside")).join("");
     return table(head, body, "money", `${o.caption} Bars show ${fy(p.years[2].y)}.`);
@@ -196,7 +196,7 @@
   function usedShare(p) {
     const h = p.history.find((r) => r[0] === p.years[0].y);
     if (!h || !h[5] || p.spending[0] == null) return "";
-    const share = ((p.spending[0] + (p.transfers[0] || 0)) / h[5]) * 100;
+    const share = ((p.spending[0] + ((p.transfers || [])[0] || 0)) / h[5]) * 100;
     if (share > 100.5) return ` In ${fy(h[0])} the filing shows more spent than the state's budget figure for that year. Check for an amended budget before reporting that.`;
     return ` In ${fy(h[0])} it used ${share.toFixed(0)}% of its budget, counting transfers.`;
   }
@@ -239,7 +239,7 @@
     const flags = p.flags.map((f) => `<li>${fy(f.year)}: ${esc(f.field.toLowerCase())} ${esc(f.why)}.</li>`).join("");
     return `<section aria-labelledby="src-h"><h2 id="src-h">Check it yourself</h2>
       <ul class="sources"><li><a href="${esc(p.pdf)}">The 2025–26 filing (PDF)</a>, from the state auditor</li>
-      ${p.entered ? `<li>Claude, an AI model, typed ${p.entered === 1 ? "one figure" : `${p.entered} figures`} from this filing's page images because software couldn't read them. Check this place's income and spending against the PDF.</li>` : ""}
+      ${p.entered ? `<li>Claude, an AI model, ${p.kind === "school" ? "entered" : "typed"} ${p.entered === 1 ? "one figure" : `${p.entered} figures`} from this filing${p.kind === "school" ? "" : "'s page images because software couldn't read them"}. Check this place's ${p.kind === "school" ? "" : "income and "}spending against the PDF.</li>` : ""}
       <li><button type="button" class="link" id="dl">Download this place's figures (CSV)</button></li></ul>
       ${fixes ? `<h3>Where we differ from the state's data</h3><ul class="sources">${fixes}</ul>` : ""}
       ${flags ? `<h3>Unusual figures to check</h3><ul class="sources">${flags}</ul>` : ""}</section>`;
@@ -265,6 +265,35 @@
     }).join("");
   }
 
+  // ---------- school spending ----------
+  const FUNDS = {
+    "Depreciation": "savings for big purchases such as buses",
+    "Special building": "land, construction and major building work",
+    "Qualified capital purpose": "projects such as removing building hazards and improving access",
+    "Cooperative": "programs shared with other districts",
+    "Activities": "sports, clubs and other student activities",
+  };
+  function schoolSpending(p) {
+    const said = p.funds.filter((f) => FUNDS[f.label]).map((f) => `<strong>${esc(f.label)}</strong>: ${FUNDS[f.label]}`).join("; ");
+    const blank = p.years.filter((y, i) => p.spending[i] == null).map((y) => fy(y.y));
+    const share = (i) => (p.special[i] && p.general[i] ? `${((p.special[i] / p.general[i]) * 100).toFixed(1)}%` : null);
+    const special = p.special.some((v) => v) ? `<h3>Special education</h3>
+        <p>${share(2) ? `Special education is ${share(2)} of the 2025–26 General Fund budget.` : "The filing doesn't give a usable figure for 2025–26."}${share(0) ? ` It was ${share(0)} of General Fund spending in ${fy(p.years[0].y)}.` : ""}</p>
+        ${money(p, [{ label: "Special education", v: p.special }, { label: "Everything else in the General Fund", v: p.general.map((g, i) => (p.special[i] == null || g == null ? null : g - p.special[i])) }], { total: p.general, noPeople: true, caption: "General Fund only.", first: "General Fund" })}
+        ${p.special.some((v, i) => v == null && p.general[i] != null) ? `<p class="note">A dash means the filing has no usable split for that year.</p>` : ""}` : "";
+    const unspent = p.purposes.some((r) => /headroom|reserves|budget auth?ority|budget athority/i.test(r.label));
+    const purpose = p.purposes.length ? `<h3>General Fund spending by purpose</h3>
+        ${money(p, p.purposes, { total: p.general, noPeople: true, caption: "General Fund only, including transfers to other funds.", first: "Purpose" })}
+        ${unspent ? `<p class="note">Lines such as “Headroom,” “Reserves” or “Budget Authority” are room to spend, not a planned use.</p>` : ""}
+        ${pages(p, "purposes")}` : p.learningCommunity ? "" : `<p class="note">We found no breakdown by purpose, such as teaching or busing, in this filing. We found one in 28 of the 244 districts' filings. Ask the district for its own.</p>`;
+    return `<section aria-labelledby="out-h"><h2 id="out-h">What it spends money on</h2>
+        <p>${p.learningCommunity ? "The Learning Community keeps its" : "Schools keep"} money in separate funds. A budget is the most ${p.learningCommunity ? "it" : "a district"} can spend, so it usually runs well above what gets spent.${usedShare(p)}</p>
+        ${money(p, p.funds, { total: p.spending, noPeople: true, caption: "Includes transfers between funds, so some dollars count twice.", first: "Fund", aside: [{ label: "Left at the end of the year (for 2025–26, the planned reserve)", v: p.reserve }] })}
+        ${said ? `<p class="note">${said}.</p>` : ""}
+        ${blank.length ? `<p class="note">The district left ${blank.join(" and ")} blank on its form.</p>` : ""}
+        ${pages(p, "funds")}${special}${purpose}</section>`;
+  }
+
   // ---------- download ----------
   function download(p) {
     const out = [["place", "county", "section", "item", "budget_year", "basis", "amount"]];
@@ -281,6 +310,12 @@
       lines("general-fund departments, with transfers", p.departments);
       lines("funds, with transfers", p.funds);
     }
+    if (p.kind === "school") {
+      lines("spending by fund, with transfers", p.funds);
+      lines("general fund", [{ label: "Special education", v: p.special }, { label: "Total", v: p.general }]);
+      lines("general fund by purpose, with transfers", p.purposes);
+      lines("totals", [{ label: "Spending, with transfers", v: p.spending }, { label: "Left at the end of the year", v: p.reserve }]);
+    }
     const cell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([out.map((r) => r.map(cell).join(",")).join("\n") + "\n"], { type: "text/csv" }));
@@ -293,10 +328,10 @@
   function render(p, mine) {
     const el = $("place"), isCounty = p.kind === "county", isSchool = p.kind === "school";
     const people = isSchool ? (p.learningCommunity ? "Education agency" : "School district") : `${count(p.population)} residents`;
-    const detail = isSchool ? `
+    const detail = isSchool ? `${schoolSpending(p)}
       <section aria-labelledby="more-h"><h2 id="more-h">What we know, and don't</h2>
         <p>${p.learningCommunity ? "" : "Property tax and taxable value for 2025–26 were compared with Nebraska Department of Revenue records, and they closely agree. "}${p.learningCommunity ? "We compared its 2025–26 total budget with the filing, and it matches. The form has no place to report debt." : "We also compared the 2025–26 total budget and debt with the filing. Any corrections are listed below."} Earlier years come straight from the state auditor's data, and most have not been checked.</p>
-        <p>We haven't pulled income or spending details from school filings yet. <a href="${esc(p.pdf)}">Open the filing</a> to see the budget by fund. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
+        <p>Spending comes from the filing, and every fund adds up to its total. We haven't pulled income details, such as state aid. <a href="${esc(p.pdf)}">Open the filing</a> to see more. School budgets run from September through August.</p></section>` : p.waiver ? "" : `
       <section aria-labelledby="in-h"><h2 id="in-h">Where the money comes from</h2>
         <p>New money each year. A government also starts the year with savings, and some spending comes from those.</p>
         ${money(p, p.income, { total: p.incomeTotal, caption: "Without starting balances or transfers.", first: "Source" })}

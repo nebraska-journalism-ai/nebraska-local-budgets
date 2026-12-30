@@ -16,7 +16,7 @@ For each of 93 counties and 524 cities and villages:
 - Every other local government filed in the same county, with a link to each PDF
 - Where we differ from the state's data, unusual figures to check, and a CSV download
 
-For each of 245 school districts (244 districts and the Learning Community of Douglas and Sarpy Counties): property tax, tax rate, total budget, debt and history since 1999-2000. Income and spending details are not included yet.
+For each of 245 school districts (244 districts and the Learning Community of Douglas and Sarpy Counties): property tax, tax rate, total budget, debt and history since 1999-2000. Spending by fund and special education's share cover three years; spending by purpose appears for the 28 districts where we found it in the filing. Income is not included yet.
 
 Each place has its own address, such as `?place=blair` or `?place=washington-county`.
 
